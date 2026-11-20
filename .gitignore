@@ -1,0 +1,8 @@
+# Build output and downloaded tools
+*.exe
+
+# Personal data the app saves next to itself
+settings.txt
+history.txt
+batch.txt
+Downloads/
