@@ -352,6 +352,7 @@
         <StackPanel Orientation="Horizontal">
           <RadioButton x:Name="NavDownloadTab" GroupName="appview" Style="{StaticResource Tab}" Content="Download" IsChecked="True"/>
           <RadioButton x:Name="NavCompressTab" GroupName="appview" Style="{StaticResource Tab}" Content="Compress Video" Margin="2,0,0,0"/>
+          <RadioButton x:Name="NavReencodeTab" GroupName="appview" Style="{StaticResource Tab}" Content="Re-encode" Margin="2,0,0,0"/>
         </StackPanel>
       </Border>
     </StackPanel>
@@ -722,6 +723,143 @@
     <!-- Footer -->
     <Grid Grid.Row="5" Margin="0,10,0,0">
       <TextBlock x:Name="CompToolText" Foreground="{StaticResource Faint}" FontSize="11.5" VerticalAlignment="Center"/>
+    </Grid>
+  </Grid>
+
+  <!-- Re-encode View -->
+  <Grid x:Name="ReencodeView" Grid.Row="1" Margin="26,10,26,16" Visibility="Collapsed">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*" MinHeight="100"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- Video Files Queue -->
+    <StackPanel Grid.Row="0">
+      <Grid>
+        <TextBlock x:Name="ReencFilesLabel" Text="VIDEO FILES TO RE-ENCODE" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,-6,0,-2">
+          <Button x:Name="ReencAddBtn" Style="{StaticResource BaseButton}" Content="Add files..." Padding="14,5" FontSize="12" Margin="0,0,6,0"/>
+          <Button x:Name="ReencClearQueueBtn" Style="{StaticResource BaseButton}" Content="Clear" Padding="14,5" FontSize="12"/>
+        </StackPanel>
+      </Grid>
+      <Border x:Name="ReencDropZone" Margin="0,8,0,0" Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}"
+              BorderThickness="1" CornerRadius="10" Height="106" Padding="8">
+        <Grid>
+          <ListBox x:Name="ReencFileList" Background="Transparent" BorderThickness="0" Padding="0"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   ItemContainerStyle="{StaticResource Row}" ItemTemplate="{StaticResource CompFileTemplate}"/>
+          <StackPanel x:Name="ReencDropHint" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+            <TextBlock Text="Drop video files here, or click &quot;Add files...&quot;" Foreground="{StaticResource Muted}"
+                       FontSize="13.5" HorizontalAlignment="Center"/>
+            <TextBlock Text="Convert AVI, MKV, MOV, WEBM, WMV, FLV, MPG, TS, GIF into a stable format" Foreground="{StaticResource Faint}"
+                       FontSize="11.5" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <TextBlock x:Name="ReencError" Foreground="{StaticResource Danger}" FontSize="12" Margin="2,6,0,0" Visibility="Collapsed"/>
+    </StackPanel>
+
+    <!-- Re-encode Mode -->
+    <StackPanel Grid.Row="1" Margin="0,18,0,0">
+      <TextBlock Text="RE-ENCODE MODE" Style="{StaticResource Label}"/>
+      <UniformGrid Columns="3" Margin="0,8,0,0">
+        <RadioButton x:Name="ReencRemux" GroupName="reencmode" Style="{StaticResource Choice}" Margin="0,0,5,0">
+          <StackPanel>
+            <TextBlock Text="Fast Remux (Lossless)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource Text}"/>
+            <TextBlock Text="Instant container swap with zero quality loss. Auto-encodes if needed" Foreground="{StaticResource Muted}"
+                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="ReencStable" GroupName="reencmode" Style="{StaticResource Choice}" Margin="3,0,3,0" IsChecked="True">
+          <StackPanel>
+            <TextBlock Text="Stable MP4 (H.264)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource Text}"/>
+            <TextBlock Text="Near-lossless re-encode (CRF 16). Fixes playback &amp; editing issues" Foreground="{StaticResource Muted}"
+                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="ReencArchival" GroupName="reencmode" Style="{StaticResource Choice}" Margin="5,0,0,0">
+          <StackPanel>
+            <TextBlock Text="Archival (H.265)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource Text}"/>
+            <TextBlock Text="Near-lossless HEVC (CRF 18) for clean long-term storage" Foreground="{StaticResource Muted}"
+                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </RadioButton>
+      </UniformGrid>
+    </StackPanel>
+
+    <!-- Output Format & Options -->
+    <StackPanel Grid.Row="2" Margin="0,16,0,0">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="OUTPUT FORMAT" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <Border Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="3">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="ReencFmtMp4" GroupName="reencfmt" Style="{StaticResource Tab}" Content="MP4" IsChecked="True"/>
+            <RadioButton x:Name="ReencFmtMkv" GroupName="reencfmt" Style="{StaticResource Tab}" Content="MKV" Margin="2,0,0,0"/>
+            <RadioButton x:Name="ReencFmtMov" GroupName="reencfmt" Style="{StaticResource Tab}" Content="MOV" Margin="2,0,0,0"/>
+            <RadioButton x:Name="ReencFmtAvi" GroupName="reencfmt" Style="{StaticResource Tab}" Content="AVI" Margin="2,0,0,0"/>
+            <RadioButton x:Name="ReencFmtWebm" GroupName="reencfmt" Style="{StaticResource Tab}" Content="WEBM" Margin="2,0,0,0"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+        <CheckBox x:Name="ReencGpuChk" Style="{StaticResource Check}" Content="Use GPU acceleration" Margin="0,0,20,0"/>
+        <CheckBox x:Name="ReencCfrChk" Style="{StaticResource Check}" Content="Force constant frame rate (fixes A/V sync)" IsChecked="True" Margin="0,0,20,0"/>
+        <CheckBox x:Name="ReencSameFolderChk" Style="{StaticResource Check}" Content="Save next to original file" IsChecked="True"/>
+      </StackPanel>
+    </StackPanel>
+
+    <!-- Re-encode Button + Progress -->
+    <StackPanel Grid.Row="3" Margin="0,18,0,0">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Button x:Name="ReencodeBtn" Style="{StaticResource PrimaryButton}" Content="Re-encode" Height="48"/>
+        <Button x:Name="ReencCancelBtn" Grid.Column="1" Style="{StaticResource BaseButton}" Content="Cancel" Width="104" Height="48"
+                Margin="8,0,0,0" Visibility="Collapsed"/>
+      </Grid>
+      <Border x:Name="ReencProgressPanel" Margin="0,12,0,0" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}"
+              BorderThickness="1" CornerRadius="10" Padding="16,14" Visibility="Collapsed">
+        <StackPanel>
+          <TextBlock x:Name="ReencQueueText" Foreground="{StaticResource Accent}" FontSize="11.5" FontWeight="SemiBold"
+                     Margin="0,0,0,6" Visibility="Collapsed"/>
+          <Grid>
+            <TextBlock x:Name="ReencNowTitle" Foreground="{StaticResource Text}" FontWeight="SemiBold" FontSize="13.5"
+                       TextTrimming="CharacterEllipsis" Margin="0,0,64,0"/>
+            <TextBlock x:Name="ReencPercentText" HorizontalAlignment="Right" Foreground="{StaticResource Text}" FontSize="13.5" FontWeight="SemiBold"/>
+          </Grid>
+          <ProgressBar x:Name="ReencBar" Style="{StaticResource Bar}" Foreground="{StaticResource Accent}" Margin="0,10,0,9" Maximum="100"/>
+          <TextBlock x:Name="ReencStatusText" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Recent Re-encodes -->
+    <Grid Grid.Row="4" Margin="0,20,0,0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+      <Grid>
+        <TextBlock Text="RECENT RE-ENCODES" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+        <Button x:Name="ReencClearHistBtn" HorizontalAlignment="Right" Style="{StaticResource LinkButton}" Content="Clear list" Margin="0,-4,-8,-4"/>
+      </Grid>
+      <ListBox x:Name="ReencHistoryList" Grid.Row="1" Margin="0,10,0,0" Background="Transparent" BorderThickness="0" Padding="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               ItemContainerStyle="{StaticResource Row}" ItemTemplate="{StaticResource HistoryTemplate}"/>
+      <TextBlock x:Name="ReencEmptyText" Grid.Row="1" Text="Re-encoded videos will show up here." Foreground="{StaticResource Faint}"
+                 FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Grid>
+
+    <!-- Footer -->
+    <Grid Grid.Row="5" Margin="0,10,0,0">
+      <TextBlock x:Name="ReencToolText" Foreground="{StaticResource Faint}" FontSize="11.5" VerticalAlignment="Center"/>
     </Grid>
   </Grid>
 </Grid>

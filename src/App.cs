@@ -19,8 +19,8 @@ using System.Windows.Shell;
 
 [assembly: AssemblyTitle("YouTube Downloader")]
 [assembly: AssemblyProduct("YouTube Downloader")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace YtDownloader
 {
@@ -78,6 +78,8 @@ namespace YtDownloader
         readonly ObservableCollection<HistoryItem> history = new ObservableCollection<HistoryItem>();
         readonly ObservableCollection<CompFileItem> compFiles = new ObservableCollection<CompFileItem>();
         readonly ObservableCollection<HistoryItem> compHistory = new ObservableCollection<HistoryItem>();
+        readonly ObservableCollection<CompFileItem> reencFiles = new ObservableCollection<CompFileItem>();
+        readonly ObservableCollection<HistoryItem> reencHistory = new ObservableCollection<HistoryItem>();
 
         string saveFolder;
         bool loading = true;
@@ -107,28 +109,41 @@ namespace YtDownloader
         readonly List<CompFileItem> compQueue = new List<CompFileItem>();
         readonly List<KeyValuePair<string, string>> compFailed = new List<KeyValuePair<string, string>>();
 
-        bool Busy { get { return running || proc != null || compRunning || compProc != null; } }
+        // State of the video re-encoder
+        Process reencProc;
+        bool reencRunning, reencCancelled, reencTriedRemux;
+        int reencIndex, reencDoneCount;
+        double reencDurationSec;
+        string reencCurrentOut, reencLastErr;
+        readonly List<CompFileItem> reencQueue = new List<CompFileItem>();
+        readonly List<KeyValuePair<string, string>> reencFailed = new List<KeyValuePair<string, string>>();
 
-        FrameworkElement root, DownloaderView, CompressorView, SinglePanel, BatchPanel, StrengthPanel, TargetMbPanel, CompDropHint;
+        bool Busy { get { return running || proc != null || compRunning || compProc != null || reencRunning || reencProc != null; } }
+
+        FrameworkElement root, DownloaderView, CompressorView, ReencodeView, SinglePanel, BatchPanel, StrengthPanel, TargetMbPanel, CompDropHint, ReencDropHint;
         TextBox UrlBox, BatchBox, TargetCustomBox;
         TextBlock UrlHint, UrlError, LinkLabel, BatchHint, BatchCount, QueueText,
             FolderText, NowTitle, PercentText, StatusText, EmptyText, VersionText,
-            CompFilesLabel, CompError, CompQueueText, CompNowTitle, CompPercentText, CompStatusText, CompEmptyText, CompToolText;
+            CompFilesLabel, CompError, CompQueueText, CompNowTitle, CompPercentText, CompStatusText, CompEmptyText, CompToolText,
+            ReencFilesLabel, ReencError, ReencQueueText, ReencNowTitle, ReencPercentText, ReencStatusText, ReencEmptyText, ReencToolText;
         Button MaxBtn, DownloadBtn, CancelBtn, UpdateBtn, ChangeFolderBtn, PasteBtn, BatchPasteBtn, BatchClearBtn,
-            CompAddBtn, CompClearQueueBtn, CompressBtn, CompCancelBtn, CompClearHistBtn;
-        RadioButton NavDownloadTab, NavCompressTab, QBest, QEdit, QAudio, SingleTab, BatchTab,
+            CompAddBtn, CompClearQueueBtn, CompressBtn, CompCancelBtn, CompClearHistBtn,
+            ReencAddBtn, ReencClearQueueBtn, ReencodeBtn, ReencCancelBtn, ReencClearHistBtn;
+        RadioButton NavDownloadTab, NavCompressTab, NavReencodeTab, QBest, QEdit, QAudio, SingleTab, BatchTab,
             CompH264, CompH265, CompAv1, CompTarget, StrLight, StrBalanced, StrStrong,
             Target10, Target25, Target50, Target100, ResOrig, Res1080, Res720, Res480,
-            FmtMp4, FmtSame, FmtMkv, FmtMov, FmtWebm, FmtAvi;
-        CheckBox PlaylistChk, CompGpuChk, CompMuteChk, CompSameFolderChk;
-        ProgressBar Bar, CompBar;
-        Border ProgressPanel, FolderBox, CompDropZone, CompProgressPanel;
-        ListBox HistoryList, CompFileList, CompHistoryList;
+            FmtMp4, FmtSame, FmtMkv, FmtMov, FmtWebm, FmtAvi,
+            ReencRemux, ReencStable, ReencArchival, ReencFmtMp4, ReencFmtMkv, ReencFmtMov, ReencFmtAvi, ReencFmtWebm;
+        CheckBox PlaylistChk, CompGpuChk, CompMuteChk, CompSameFolderChk, ReencGpuChk, ReencCfrChk, ReencSameFolderChk;
+        ProgressBar Bar, CompBar, ReencBar;
+        Border ProgressPanel, FolderBox, CompDropZone, CompProgressPanel, ReencDropZone, ReencProgressPanel;
+        ListBox HistoryList, CompFileList, CompHistoryList, ReencFileList, ReencHistoryList;
 
         string YtDlp { get { return Path.Combine(appDir, "yt-dlp.exe"); } }
         string SettingsFile { get { return Path.Combine(appDir, "settings.txt"); } }
         string HistoryFile { get { return Path.Combine(appDir, "history.txt"); } }
         string CompHistoryFile { get { return Path.Combine(appDir, "comp_history.txt"); } }
+        string ReencHistoryFile { get { return Path.Combine(appDir, "reenc_history.txt"); } }
         string BatchFile { get { return Path.Combine(appDir, "batch.txt"); } }
 
         public MainWindow()
@@ -159,8 +174,10 @@ namespace YtDownloader
 
             DownloaderView = Find<FrameworkElement>("DownloaderView");
             CompressorView = Find<FrameworkElement>("CompressorView");
+            ReencodeView = Find<FrameworkElement>("ReencodeView");
             NavDownloadTab = Find<RadioButton>("NavDownloadTab");
             NavCompressTab = Find<RadioButton>("NavCompressTab");
+            NavReencodeTab = Find<RadioButton>("NavReencodeTab");
 
             UrlBox = Find<TextBox>("UrlBox");
             UrlHint = Find<TextBlock>("UrlHint");
@@ -244,6 +261,37 @@ namespace YtDownloader
             CompMuteChk = Find<CheckBox>("CompMuteChk");
             CompSameFolderChk = Find<CheckBox>("CompSameFolderChk");
 
+            ReencFilesLabel = Find<TextBlock>("ReencFilesLabel");
+            ReencError = Find<TextBlock>("ReencError");
+            ReencQueueText = Find<TextBlock>("ReencQueueText");
+            ReencNowTitle = Find<TextBlock>("ReencNowTitle");
+            ReencPercentText = Find<TextBlock>("ReencPercentText");
+            ReencStatusText = Find<TextBlock>("ReencStatusText");
+            ReencEmptyText = Find<TextBlock>("ReencEmptyText");
+            ReencToolText = Find<TextBlock>("ReencToolText");
+            ReencAddBtn = Find<Button>("ReencAddBtn");
+            ReencClearQueueBtn = Find<Button>("ReencClearQueueBtn");
+            ReencodeBtn = Find<Button>("ReencodeBtn");
+            ReencCancelBtn = Find<Button>("ReencCancelBtn");
+            ReencClearHistBtn = Find<Button>("ReencClearHistBtn");
+            ReencDropZone = Find<Border>("ReencDropZone");
+            ReencDropHint = Find<FrameworkElement>("ReencDropHint");
+            ReencFileList = Find<ListBox>("ReencFileList");
+            ReencHistoryList = Find<ListBox>("ReencHistoryList");
+            ReencProgressPanel = Find<Border>("ReencProgressPanel");
+            ReencBar = Find<ProgressBar>("ReencBar");
+            ReencRemux = Find<RadioButton>("ReencRemux");
+            ReencStable = Find<RadioButton>("ReencStable");
+            ReencArchival = Find<RadioButton>("ReencArchival");
+            ReencFmtMp4 = Find<RadioButton>("ReencFmtMp4");
+            ReencFmtMkv = Find<RadioButton>("ReencFmtMkv");
+            ReencFmtMov = Find<RadioButton>("ReencFmtMov");
+            ReencFmtAvi = Find<RadioButton>("ReencFmtAvi");
+            ReencFmtWebm = Find<RadioButton>("ReencFmtWebm");
+            ReencGpuChk = Find<CheckBox>("ReencGpuChk");
+            ReencCfrChk = Find<CheckBox>("ReencCfrChk");
+            ReencSameFolderChk = Find<CheckBox>("ReencSameFolderChk");
+
             Find<Button>("MinBtn").Click += delegate { WindowState = WindowState.Minimized; };
             MaxBtn.Click += delegate { WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; };
             Find<Button>("CloseBtn").Click += delegate { Close(); };
@@ -256,6 +304,7 @@ namespace YtDownloader
 
             NavDownloadTab.Checked += delegate { ApplyAppView(); };
             NavCompressTab.Checked += delegate { ApplyAppView(); };
+            NavReencodeTab.Checked += delegate { ApplyAppView(); };
 
             UrlBox.TextChanged += delegate
             {
@@ -313,7 +362,26 @@ namespace YtDownloader
             CompHistoryList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnHistoryButton));
             CompClearHistBtn.Click += delegate { ClearCompHistory(); };
 
-            // Drag & drop: links in Downloader, video files anywhere (auto-switches to Compress)
+            // Re-encode bindings
+            ReencFileList.ItemsSource = reencFiles;
+            ReencFileList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnReencFileButton));
+            ReencAddBtn.Click += delegate { BrowseReencFiles(); };
+            ReencClearQueueBtn.Click += delegate
+            {
+                if (Busy) return;
+                reencFiles.Clear();
+                UpdateReencQueueUi();
+            };
+            ReencRemux.Checked += delegate { UpdateReencModeUi(); };
+            ReencStable.Checked += delegate { UpdateReencModeUi(); };
+            ReencArchival.Checked += delegate { UpdateReencModeUi(); };
+            ReencodeBtn.Click += delegate { StartReencode(); };
+            ReencCancelBtn.Click += delegate { CancelReencode(); };
+            ReencHistoryList.ItemsSource = reencHistory;
+            ReencHistoryList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnHistoryButton));
+            ReencClearHistBtn.Click += delegate { ClearReencHistory(); };
+
+            // Drag & drop: links in Downloader, video files in Compress / Re-encode
             AllowDrop = true;
             PreviewDragOver += (s, e) =>
             {
@@ -339,8 +407,15 @@ namespace YtDownloader
                     var files = (string[])e.Data.GetData(DataFormats.FileDrop);
                     if (files != null && files.Any(IsVideoFile))
                     {
-                        NavCompressTab.IsChecked = true;
-                        AddCompFiles(files.Where(IsVideoFile));
+                        if (NavReencodeTab.IsChecked == true)
+                        {
+                            AddReencFiles(files.Where(IsVideoFile));
+                        }
+                        else
+                        {
+                            NavCompressTab.IsChecked = true;
+                            AddCompFiles(files.Where(IsVideoFile));
+                        }
                     }
                 }
                 else if (!Busy && NavDownloadTab.IsChecked == true && e.Data.GetDataPresent(DataFormats.Text))
@@ -358,8 +433,11 @@ namespace YtDownloader
             LoadSettings();
             LoadHistory();
             LoadCompHistory();
+            LoadReencHistory();
             UpdateCompQueueUi();
             UpdateCompMethodUi();
+            UpdateReencQueueUi();
+            UpdateReencModeUi();
             loading = false;
         }
 
@@ -803,17 +881,22 @@ namespace YtDownloader
                 {
                     VersionText.Text = text;
                     CompToolText.Text = compText;
+                    ReencToolText.Text = compText;
                     hasSvtAv1 = svtAv1;
                     compGpuVendor = gpuVendor;
                     CompGpuChk.IsEnabled = !Busy && gpuVendor != null;
+                    ReencGpuChk.IsEnabled = !Busy && gpuVendor != null && ReencRemux.IsChecked != true;
                     if (gpuVendor == null)
                     {
                         CompGpuChk.IsChecked = false;
+                        ReencGpuChk.IsChecked = false;
                         CompGpuChk.ToolTip = "No supported hardware video encoder (NVENC / QSV / AMF) detected on this PC.";
+                        ReencGpuChk.ToolTip = CompGpuChk.ToolTip;
                     }
                     else
                     {
                         CompGpuChk.ToolTip = "Uses " + gpuLabel.Replace(" ✓", "") + " for much faster compression.";
+                        ReencGpuChk.ToolTip = "Uses " + gpuLabel.Replace(" ✓", "") + " for much faster re-encoding.";
                     }
                 }));
             }) { IsBackground = true }.Start();
@@ -964,7 +1047,7 @@ namespace YtDownloader
             QBest.IsEnabled = QEdit.IsEnabled = QAudio.IsEnabled = PlaylistChk.IsEnabled = !busy;
             ChangeFolderBtn.IsEnabled = !busy;
             UpdateBtn.IsEnabled = !busy;
-            NavDownloadTab.IsEnabled = NavCompressTab.IsEnabled = !busy;
+            NavDownloadTab.IsEnabled = NavCompressTab.IsEnabled = NavReencodeTab.IsEnabled = !busy;
         }
 
         bool Run(string args)
@@ -1207,10 +1290,12 @@ namespace YtDownloader
 
         void ApplyAppView()
         {
-            if (DownloaderView == null || CompressorView == null) return;
+            if (DownloaderView == null || CompressorView == null || ReencodeView == null) return;
             bool comp = NavCompressTab.IsChecked == true;
-            DownloaderView.Visibility = comp ? Visibility.Collapsed : Visibility.Visible;
+            bool reenc = NavReencodeTab.IsChecked == true;
+            DownloaderView.Visibility = (!comp && !reenc) ? Visibility.Visible : Visibility.Collapsed;
             CompressorView.Visibility = comp ? Visibility.Visible : Visibility.Collapsed;
+            ReencodeView.Visibility = reenc ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void UpdateCompMethodUi()
@@ -1407,7 +1492,7 @@ namespace YtDownloader
             FmtMp4.IsEnabled = FmtSame.IsEnabled = FmtMkv.IsEnabled = FmtMov.IsEnabled = FmtWebm.IsEnabled = FmtAvi.IsEnabled = !busy;
             CompGpuChk.IsEnabled = !busy && compGpuVendor != null;
             CompMuteChk.IsEnabled = CompSameFolderChk.IsEnabled = !busy;
-            NavDownloadTab.IsEnabled = NavCompressTab.IsEnabled = !busy;
+            NavDownloadTab.IsEnabled = NavCompressTab.IsEnabled = NavReencodeTab.IsEnabled = !busy;
         }
 
         void StartCompress()
@@ -1924,18 +2009,511 @@ namespace YtDownloader
             KillTree(compProc);
         }
 
+        // ---------------------------------------------------------------- video re-encoder
+
+        void UpdateReencModeUi()
+        {
+            if (ReencGpuChk == null || ReencCfrChk == null) return;
+            bool remux = ReencRemux.IsChecked == true;
+            ReencGpuChk.IsEnabled = !Busy && !remux && compGpuVendor != null;
+            ReencCfrChk.IsEnabled = !Busy && !remux;
+            ReencError.Visibility = Visibility.Collapsed;
+        }
+
+        void UpdateReencQueueUi()
+        {
+            int n = reencFiles.Count;
+            ReencDropHint.Visibility = n == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ReencFilesLabel.Text = n == 0 ? "VIDEO FILES TO RE-ENCODE" : "VIDEO FILES TO RE-ENCODE (" + n + ")";
+            ReencClearQueueBtn.IsEnabled = !Busy && n > 0;
+            ReencError.Visibility = Visibility.Collapsed;
+            if (!Busy)
+                ReencodeBtn.Content = n > 1 ? "Re-encode all " + n + " videos" : "Re-encode";
+        }
+
+        void BrowseReencFiles()
+        {
+            if (Busy) return;
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Select video files to re-encode",
+                Multiselect = true,
+                Filter = "Video & animation files|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mts;*.m2ts;*.mpg;*.mpeg;*.3gp;*.ogv;*.vob;*.asf;*.gif;*.apng;*.webp|All files|*.*"
+            };
+            if (dlg.ShowDialog(this) == true)
+                AddReencFiles(dlg.FileNames);
+        }
+
+        void AddReencFiles(IEnumerable<string> paths)
+        {
+            foreach (var p in paths)
+            {
+                if (!File.Exists(p)) continue;
+                if (reencFiles.Any(f => string.Equals(f.FilePath, p, StringComparison.OrdinalIgnoreCase))) continue;
+                long size = 0;
+                try { size = new FileInfo(p).Length; }
+                catch { }
+                reencFiles.Add(new CompFileItem { FilePath = p, SizeBytes = size });
+            }
+            UpdateReencQueueUi();
+        }
+
+        void OnReencFileButton(object sender, RoutedEventArgs e)
+        {
+            if (Busy) return;
+            var btn = e.OriginalSource as Button;
+            if (btn == null) return;
+            var item = btn.DataContext as CompFileItem;
+            if (item == null) return;
+            reencFiles.Remove(item);
+            UpdateReencQueueUi();
+        }
+
+        void LoadReencHistory()
+        {
+            try
+            {
+                if (File.Exists(ReencHistoryFile))
+                {
+                    foreach (var line in File.ReadAllLines(ReencHistoryFile, Utf8))
+                    {
+                        var p = line.Split('\t');
+                        if (p.Length < 3) continue;
+                        DateTime when;
+                        if (!DateTime.TryParse(p[0], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out when))
+                            when = DateTime.Now;
+                        reencHistory.Add(new HistoryItem
+                        {
+                            When = when,
+                            Title = p[1],
+                            FilePath = p[2],
+                            Note = p.Length >= 4 ? p[3] : null
+                        });
+                    }
+                }
+            }
+            catch { }
+            UpdateReencEmptyState();
+        }
+
+        void SaveReencHistory()
+        {
+            try
+            {
+                File.WriteAllLines(ReencHistoryFile, reencHistory.Take(300).Select(h =>
+                    h.When.ToString("o") + "\t" + h.Title.Replace('\t', ' ') + "\t" + h.FilePath + "\t" + (h.Note ?? "")), Utf8);
+            }
+            catch { }
+        }
+
+        void AddReencHistory(string file, string note)
+        {
+            foreach (var old in reencHistory.Where(h => string.Equals(h.FilePath, file, StringComparison.OrdinalIgnoreCase)).ToList())
+                reencHistory.Remove(old);
+            reencHistory.Insert(0, new HistoryItem
+            {
+                Title = Path.GetFileNameWithoutExtension(file),
+                FilePath = file,
+                When = DateTime.Now,
+                Note = note
+            });
+            SaveReencHistory();
+            UpdateReencEmptyState();
+            ReencHistoryList.ScrollIntoView(reencHistory[0]);
+        }
+
+        void ClearReencHistory()
+        {
+            if (reencHistory.Count == 0) return;
+            var r = MessageBox.Show(this, "Clear the list of recent re-encodes?\n\nYour re-encoded files will NOT be deleted.",
+                "Clear list", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            if (r != MessageBoxResult.OK) return;
+            reencHistory.Clear();
+            SaveReencHistory();
+            UpdateReencEmptyState();
+        }
+
+        void UpdateReencEmptyState()
+        {
+            ReencEmptyText.Visibility = reencHistory.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        string GetReencOutputExt()
+        {
+            if (ReencFmtMkv.IsChecked == true) return ".mkv";
+            if (ReencFmtMov.IsChecked == true) return ".mov";
+            if (ReencFmtAvi.IsChecked == true) return ".avi";
+            if (ReencFmtWebm.IsChecked == true) return ".webm";
+            return ".mp4";
+        }
+
+        string GetUniqueReencPath(string inputPath)
+        {
+            string dir = ReencSameFolderChk.IsChecked == true ? Path.GetDirectoryName(inputPath) : saveFolder;
+            Directory.CreateDirectory(dir);
+            string ext = GetReencOutputExt();
+            string baseName = Path.GetFileNameWithoutExtension(inputPath) + " (reencoded)";
+            string candidate = Path.Combine(dir, baseName + ext);
+            int n = 2;
+            while (File.Exists(candidate))
+            {
+                candidate = Path.Combine(dir, baseName + " (" + n + ")" + ext);
+                n++;
+            }
+            return candidate;
+        }
+
+        void SetReencBusy(bool busy)
+        {
+            ReencodeBtn.IsEnabled = !busy;
+            if (busy)
+                ReencodeBtn.Content = reencQueue.Count > 1
+                    ? "Re-encoding " + (reencIndex + 1) + " of " + reencQueue.Count + "..."
+                    : "Re-encoding...";
+            else
+                UpdateReencQueueUi();
+
+            ReencCancelBtn.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            ReencAddBtn.IsEnabled = !busy;
+            ReencClearQueueBtn.IsEnabled = !busy && reencFiles.Count > 0;
+            ReencRemux.IsEnabled = ReencStable.IsEnabled = ReencArchival.IsEnabled = !busy;
+            ReencFmtMp4.IsEnabled = ReencFmtMkv.IsEnabled = ReencFmtMov.IsEnabled = ReencFmtAvi.IsEnabled = ReencFmtWebm.IsEnabled = !busy;
+            ReencSameFolderChk.IsEnabled = !busy;
+            ReencGpuChk.IsEnabled = !busy && ReencRemux.IsChecked != true && compGpuVendor != null;
+            ReencCfrChk.IsEnabled = !busy && ReencRemux.IsChecked != true;
+            NavDownloadTab.IsEnabled = NavCompressTab.IsEnabled = NavReencodeTab.IsEnabled = !busy;
+        }
+
+        void StartReencode()
+        {
+            if (Busy) return;
+            ReencError.Visibility = Visibility.Collapsed;
+
+            if (reencFiles.Count == 0)
+            {
+                ReencError.Text = "Add at least one video file first.";
+                ReencError.Visibility = Visibility.Visible;
+                return;
+            }
+            string ffmpeg = FindFfmpeg();
+            if (ffmpeg == null)
+            {
+                ShowError("FFmpeg wasn't found.", "Install FFmpeg (e.g. winget install Gyan.FFmpeg) or place ffmpeg.exe in:\n" + appDir);
+                return;
+            }
+
+            reencQueue.Clear();
+            reencQueue.AddRange(reencFiles);
+            reencFailed.Clear();
+            reencIndex = 0;
+            reencDoneCount = 0;
+            reencCancelled = false;
+            reencRunning = true;
+            SetReencBusy(true);
+            StartNextReencode();
+        }
+
+        void StartNextReencode()
+        {
+            var item = reencQueue[reencIndex];
+            ReencQueueText.Visibility = reencQueue.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            ReencQueueText.Text = "VIDEO " + (reencIndex + 1) + " OF " + reencQueue.Count
+                + (reencDoneCount > 0 ? "    ·    " + reencDoneCount + " DONE" : "")
+                + (reencFailed.Count > 0 ? "    ·    " + reencFailed.Count + " FAILED" : "");
+
+            ReencNowTitle.Text = item.FileName;
+            ReencPercentText.Text = "0%";
+            ReencBar.Value = 0;
+            ReencBar.Foreground = (Brush)root.FindResource("Accent");
+            ReencStatusText.Foreground = (Brush)root.FindResource("Muted");
+            ReencStatusText.Text = "Analyzing video...";
+            ReencProgressPanel.Visibility = Visibility.Visible;
+            SetReencBusy(true);
+
+            reencLastErr = null;
+            reencDurationSec = 0;
+            reencTriedRemux = ReencRemux.IsChecked == true;
+
+            string ffmpeg = FindFfmpeg();
+            string ffprobe = FindFfprobe();
+
+            try { reencCurrentOut = GetUniqueReencPath(item.FilePath); }
+            catch (Exception ex)
+            {
+                reencFailed.Add(new KeyValuePair<string, string>(item.FileName, ex.Message));
+                AdvanceReencQueue();
+                return;
+            }
+
+            new Thread(() =>
+            {
+                double dur = ProbeDurationSeconds(ffprobe, ffmpeg, item.FilePath);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (reencCancelled) { FinishReencRun(); return; }
+                    reencDurationSec = dur;
+                    LaunchReencode(ffmpeg, item.FilePath, reencTriedRemux);
+                }));
+            }) { IsBackground = true }.Start();
+        }
+
+        void LaunchReencode(string ffmpeg, string inputPath, bool tryRemux)
+        {
+            var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", Q(inputPath) };
+            string outExt = (Path.GetExtension(reencCurrentOut) ?? ".mp4").ToLowerInvariant();
+            bool faststart = outExt == ".mp4" || outExt == ".mov";
+
+            if (tryRemux)
+            {
+                args.AddRange(new[] { "-c", "copy" });
+                if (faststart) args.AddRange(new[] { "-movflags", "+faststart" });
+                args.Add(Q(reencCurrentOut));
+                ReencStatusText.Text = "Fast remuxing (lossless container swap)...";
+            }
+            else
+            {
+                args.AddRange(new[] { "-vf", Q("scale=trunc(iw/2)*2:trunc(ih/2)*2") });
+                if (ReencCfrChk.IsChecked == true)
+                    args.AddRange(new[] { "-vsync", "cfr" });
+
+                if (outExt == ".webm")
+                {
+                    args.AddRange(new[] { "-c:v", "libvpx-vp9", "-crf", "18", "-b:v", "0", "-pix_fmt", "yuv420p" });
+                    AddAudioArgs(args, outExt, false, 192);
+                    args.Add(Q(reencCurrentOut));
+                    ReencStatusText.Text = "Re-encoding to WebM (VP9 high quality)...";
+                }
+                else
+                {
+                    bool useGpu = ReencGpuChk.IsChecked == true && compGpuVendor != null;
+                    bool archival = ReencArchival.IsChecked == true && outExt != ".avi";
+                    string codec = archival ? "hevc" : "h264";
+
+                    if (useGpu)
+                    {
+                        string enc = codec + "_" + compGpuVendor;
+                        int cq = archival ? 18 : 16;
+                        args.AddRange(new[] { "-c:v", enc });
+                        if (compGpuVendor == "nvenc")
+                            args.AddRange(new[] { "-preset", "p5", "-rc", "vbr", "-cq", cq.ToString(CultureInfo.InvariantCulture), "-b:v", "0" });
+                        else if (compGpuVendor == "qsv")
+                            args.AddRange(new[] { "-preset", "medium", "-global_quality", cq.ToString(CultureInfo.InvariantCulture) });
+                        else
+                            args.AddRange(new[] { "-quality", "quality", "-rc", "cqp", "-qp_i", cq.ToString(CultureInfo.InvariantCulture), "-qp_p", cq.ToString(CultureInfo.InvariantCulture) });
+                        if (codec == "hevc" && faststart) args.AddRange(new[] { "-tag:v", "hvc1" });
+                        ReencStatusText.Text = "Re-encoding with GPU (" + enc + ", near-lossless)...";
+                    }
+                    else if (archival)
+                    {
+                        args.AddRange(new[] { "-c:v", "libx265", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p" });
+                        if (faststart) args.AddRange(new[] { "-tag:v", "hvc1" });
+                        ReencStatusText.Text = "Re-encoding to H.265 (CRF 18, archival)...";
+                    }
+                    else
+                    {
+                        args.AddRange(new[] { "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p" });
+                        ReencStatusText.Text = "Re-encoding to stable " + outExt.TrimStart('.').ToUpperInvariant() + " (H.264, CRF 16)...";
+                    }
+
+                    AddAudioArgs(args, outExt, false, 192);
+                    if (faststart) args.AddRange(new[] { "-movflags", "+faststart" });
+                    args.Add(Q(reencCurrentOut));
+                }
+            }
+
+            args.AddRange(new[] { "-progress", "pipe:1", "-nostats" });
+
+            var psi = new ProcessStartInfo(ffmpeg, string.Join(" ", args))
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Utf8,
+                StandardErrorEncoding = Utf8
+            };
+
+            var p = new Process { StartInfo = psi };
+            p.OutputDataReceived += (s, e) =>
+            {
+                if (e.Data != null) Dispatcher.BeginInvoke(new Action(() => OnReencProgressLine(e.Data)));
+            };
+            p.ErrorDataReceived += (s, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data))
+                    Dispatcher.BeginInvoke(new Action(() => reencLastErr = e.Data.Trim()));
+            };
+
+            try { p.Start(); }
+            catch (Exception ex)
+            {
+                reencFailed.Add(new KeyValuePair<string, string>(reencQueue[reencIndex].FileName, ex.Message));
+                AdvanceReencQueue();
+                return;
+            }
+
+            reencProc = p;
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+
+            new Thread(() =>
+            {
+                p.WaitForExit();
+                int code = p.ExitCode;
+                Dispatcher.BeginInvoke(new Action(() => OnReencExit(code, tryRemux)));
+            }) { IsBackground = true }.Start();
+        }
+
+        void OnReencProgressLine(string line)
+        {
+            if (line.StartsWith("out_time_us=") && reencDurationSec > 0)
+            {
+                long us;
+                if (long.TryParse(line.Substring(12).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out us))
+                {
+                    double pct = Math.Min(100.0, Math.Max(0.0, (us / 1000000.0) / reencDurationSec * 100.0));
+                    ReencBar.Value = pct;
+                    ReencPercentText.Text = Math.Floor(pct) + "%";
+                }
+            }
+            else if (line.StartsWith("speed="))
+            {
+                string spd = line.Substring(6).Trim();
+                if (spd.Length > 0 && spd != "N/A")
+                    ReencStatusText.Text = (reencTriedRemux ? "Remuxing" : "Re-encoding") + "    ·    Speed " + spd;
+            }
+        }
+
+        void OnReencExit(int code, bool wasRemux)
+        {
+            reencProc = null;
+
+            if (reencCancelled)
+            {
+                try { if (File.Exists(reencCurrentOut)) File.Delete(reencCurrentOut); }
+                catch { }
+                FinishReencRun();
+                return;
+            }
+
+            // If lossless remux failed (e.g., AVI/WEBM codecs aren't allowed in MP4), automatically fall back to clean H.264 re-encode
+            if (code != 0 && wasRemux)
+            {
+                try { if (File.Exists(reencCurrentOut)) File.Delete(reencCurrentOut); }
+                catch { }
+                reencTriedRemux = false;
+                reencLastErr = null;
+                ReencBar.Value = 0;
+                ReencPercentText.Text = "0%";
+                ReencStatusText.Text = "Codecs need conversion for this container — switching to stable re-encode...";
+                LaunchReencode(FindFfmpeg(), reencQueue[reencIndex].FilePath, false);
+                return;
+            }
+
+            var item = reencQueue[reencIndex];
+            if (code == 0 && File.Exists(reencCurrentOut))
+            {
+                long outSize = 0;
+                try { outSize = new FileInfo(reencCurrentOut).Length; }
+                catch { }
+                string inExt = (Path.GetExtension(item.FilePath) ?? "").TrimStart('.').ToUpperInvariant();
+                string outExt = (Path.GetExtension(reencCurrentOut) ?? "").TrimStart('.').ToUpperInvariant();
+                string note = inExt + " → " + outExt + "    ·    " + CompFileItem.FormatBytes(outSize);
+                reencDoneCount++;
+                AddReencHistory(reencCurrentOut, note);
+            }
+            else
+            {
+                try { if (File.Exists(reencCurrentOut)) File.Delete(reencCurrentOut); }
+                catch { }
+                reencFailed.Add(new KeyValuePair<string, string>(item.FileName, reencLastErr ?? "FFmpeg exited with code " + code));
+            }
+
+            AdvanceReencQueue();
+        }
+
+        void AdvanceReencQueue()
+        {
+            reencIndex++;
+            if (reencIndex < reencQueue.Count && !reencCancelled)
+            {
+                StartNextReencode();
+                return;
+            }
+            FinishReencRun();
+        }
+
+        void FinishReencRun()
+        {
+            reencRunning = false;
+            SetReencBusy(false);
+
+            var green = new SolidColorBrush(Color.FromRgb(0x3D, 0xDC, 0x97));
+            var amber = new SolidColorBrush(Color.FromRgb(0xF5, 0xB9, 0x4A));
+            var danger = (Brush)root.FindResource("Danger");
+            ReencPercentText.Text = "";
+
+            if (reencCancelled)
+            {
+                ReencQueueText.Visibility = Visibility.Collapsed;
+                ReencNowTitle.Text = "Re-encode cancelled";
+                ReencBar.Value = 0;
+                ReencStatusText.Text = reencDoneCount > 0
+                    ? reencDoneCount + " of " + reencQueue.Count + " finished before you cancelled."
+                    : "Cancelled. No partial files were kept.";
+                return;
+            }
+
+            if (reencFailed.Count == 0)
+            {
+                ReencBar.Value = 100;
+                ReencPercentText.Text = "100%";
+                ReencBar.Foreground = ReencStatusText.Foreground = green;
+                if (reencQueue.Count > 1)
+                {
+                    ReencQueueText.Text = "BATCH COMPLETE";
+                    ReencNowTitle.Text = "All " + reencQueue.Count + " videos re-encoded";
+                    ReencStatusText.Text = "Done! Check Recent Re-encodes below to play or open them.";
+                }
+                else if (reencHistory.Count > 0)
+                {
+                    ReencStatusText.Text = "Done! " + reencHistory[0].Note;
+                }
+                reencFiles.Clear();
+                UpdateReencQueueUi();
+                return;
+            }
+
+            ReencBar.Value = reencDoneCount == 0 ? 0 : 100;
+            ReencBar.Foreground = ReencStatusText.Foreground = reencDoneCount == 0 ? danger : amber;
+            ReencNowTitle.Text = reencDoneCount == 0 ? "Re-encode failed" : reencDoneCount + " re-encoded, " + reencFailed.Count + " failed";
+            ReencStatusText.Text = string.Join("\n", reencFailed.Take(2).Select(f => "• " + f.Key + "  —  " + f.Value));
+        }
+
+        void CancelReencode()
+        {
+            if (reencProc == null) return;
+            reencCancelled = true;
+            ReencStatusText.Text = "Cancelling...";
+            KillTree(reencProc);
+        }
+
         void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             SaveBatchText();
             if (!Busy) return;
-            string what = (compRunning || compProc != null) ? "A video compression is still running." : "A download is still running.";
+            string what = (reencRunning || reencProc != null) ? "A video re-encode is still running."
+                : (compRunning || compProc != null) ? "A video compression is still running."
+                : "A download is still running.";
             var r = MessageBox.Show(this, what + " Stop it and close?", "YouTube Downloader",
                 MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (r != MessageBoxResult.Yes) { e.Cancel = true; return; }
             cancelled = true;
             compCancelled = true;
+            reencCancelled = true;
             if (proc != null) KillTree(proc);
             if (compProc != null) KillTree(compProc);
+            if (reencProc != null) KillTree(reencProc);
             CleanupTempPassFiles();
         }
     }

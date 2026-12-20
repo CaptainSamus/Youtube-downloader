@@ -13,6 +13,11 @@ A clean, simple Windows app for downloading YouTube videos, built on top of [yt-
   - **Target File Size (2-pass)**: hit an exact MB limit (e.g., 10 MB / 25 MB for Discord or email)
   - **Output format / re-encoder**: save as **MP4**, **Same as input** (keep `.avi`, `.mkv`, `.mov`, etc.), **MKV**, **MOV**, **WEBM**, or **AVI** — supports `.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.wmv`, `.flv`, `.ts`, `.mpg`, `.3gp`, `.ogv`, `.gif`, `.apng`, `.webp`, and more
   - Optional **GPU hardware acceleration** (auto-detects NVIDIA NVENC, Intel QSV, or AMD AMF), resolution downscaling (`1080p`, `720p`, `480p`), audio removal, drag-and-drop batch queue, and before/after size savings
+- **Re-encode**: a dedicated **Re-encode** tab for stabilizing or converting videos without aggressive compression:
+  - **Fast Remux (Lossless)**: instant container swap with zero quality loss (automatically falls back to stable H.264 if the source codecs aren't supported in the target container)
+  - **Stable MP4 (H.264, CRF 16)**: near-lossless re-encode with optional constant frame rate (`-vsync cfr`) to fix playback and editing A/V sync issues
+  - **Archival (H.265, CRF 18)**: near-lossless HEVC for long-term storage
+  - Convert to **MP4**, **MKV**, **MOV**, **AVI**, or **WEBM**
 - Pick any save folder, and reopen past downloads from the recent downloads list
 - Progress bar with speed and time left, plus a one-click yt-dlp update
 
