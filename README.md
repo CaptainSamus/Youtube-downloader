@@ -6,6 +6,13 @@ A clean, simple Windows app for downloading YouTube videos, built on top of [yt-
 - **Compatible MP4**: H.264 up to 1080p, plays and edits anywhere
 - **Audio only**: best audio, saved as MP3
 - **Batch mode**: paste up to 100 links and they download one after another. Failed links stay in the list so you can retry them
+- **Video Compressor**: a dedicated **Compress Video** tab powered by FFmpeg with four compression methods:
+  - **Compatible MP4 (H.264)**: plays everywhere with balanced CRF quality
+  - **High Efficiency (H.265 / HEVC)**: ~40% smaller files at crisp quality
+  - **Max Savings (SVT-AV1)**: state-of-the-art open-source AV1 compression for the smallest file sizes
+  - **Target File Size (2-pass)**: hit an exact MB limit (e.g., 10 MB / 25 MB for Discord or email)
+  - **Output format / re-encoder**: save as **MP4**, **Same as input** (keep `.avi`, `.mkv`, `.mov`, etc.), **MKV**, **MOV**, **WEBM**, or **AVI** — supports `.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.wmv`, `.flv`, `.ts`, `.mpg`, `.3gp`, `.ogv`, `.gif`, `.apng`, `.webp`, and more
+  - Optional **GPU hardware acceleration** (auto-detects NVIDIA NVENC, Intel QSV, or AMD AMF), resolution downscaling (`1080p`, `720p`, `480p`), audio removal, drag-and-drop batch queue, and before/after size savings
 - Pick any save folder, and reopen past downloads from the recent downloads list
 - Progress bar with speed and time left, plus a one-click yt-dlp update
 

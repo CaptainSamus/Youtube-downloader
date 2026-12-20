@@ -28,10 +28,33 @@ namespace YtDownloader
         public string Title { get; set; }
         public string FilePath { get; set; }
         public DateTime When { get; set; }
+        public string Note { get; set; }
 
         public string Detail
         {
-            get { return When.ToString("MMM d, yyyy  h:mm tt") + "    ·    " + Path.GetDirectoryName(FilePath); }
+            get
+            {
+                string head = string.IsNullOrEmpty(Note) ? "" : Note + "    ·    ";
+                return head + When.ToString("MMM d, yyyy  h:mm tt") + "    ·    " + Path.GetDirectoryName(FilePath);
+            }
+        }
+    }
+
+    public class CompFileItem
+    {
+        public string FilePath { get; set; }
+        public long SizeBytes { get; set; }
+        public string FileName { get { return Path.GetFileName(FilePath); } }
+        public string SizeText { get { return FormatBytes(SizeBytes); } }
+
+        public static string FormatBytes(long bytes)
+        {
+            if (bytes < 1024) return bytes + " B";
+            double kb = bytes / 1024.0;
+            if (kb < 1024) return kb.ToString("0.#", CultureInfo.InvariantCulture) + " KB";
+            double mb = kb / 1024.0;
+            if (mb < 1024) return mb.ToString("0.#", CultureInfo.InvariantCulture) + " MB";
+            return (mb / 1024.0).ToString("0.##", CultureInfo.InvariantCulture) + " GB";
         }
     }
 
@@ -52,6 +75,8 @@ namespace YtDownloader
 
         readonly string appDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
         readonly ObservableCollection<HistoryItem> history = new ObservableCollection<HistoryItem>();
+        readonly ObservableCollection<CompFileItem> compFiles = new ObservableCollection<CompFileItem>();
+        readonly ObservableCollection<HistoryItem> compHistory = new ObservableCollection<HistoryItem>();
 
         string saveFolder;
         bool loading = true;
@@ -71,22 +96,38 @@ namespace YtDownloader
         int queueIndex, totalSaved;
         bool running, batchRun;
 
-        bool Busy { get { return running || proc != null; } }
+        // State of the video compressor
+        Process compProc;
+        bool compRunning, compCancelled;
+        int compIndex, compDoneCount, compPass, compTotalPasses;
+        double compDurationSec;
+        string compTempPrefix, compCurrentOut, compGpuVendor, compLastErr;
+        bool hasSvtAv1;
+        readonly List<CompFileItem> compQueue = new List<CompFileItem>();
+        readonly List<KeyValuePair<string, string>> compFailed = new List<KeyValuePair<string, string>>();
 
-        FrameworkElement root, SinglePanel, BatchPanel;
-        TextBox UrlBox, BatchBox;
+        bool Busy { get { return running || proc != null || compRunning || compProc != null; } }
+
+        FrameworkElement root, DownloaderView, CompressorView, SinglePanel, BatchPanel, StrengthPanel, TargetMbPanel, CompDropHint;
+        TextBox UrlBox, BatchBox, TargetCustomBox;
         TextBlock UrlHint, UrlError, LinkLabel, BatchHint, BatchCount, QueueText,
-            FolderText, NowTitle, PercentText, StatusText, EmptyText, VersionText;
-        Button MaxBtn, DownloadBtn, CancelBtn, UpdateBtn, ChangeFolderBtn, PasteBtn, BatchPasteBtn, BatchClearBtn;
-        RadioButton QBest, QEdit, QAudio, SingleTab, BatchTab;
-        CheckBox PlaylistChk;
-        ProgressBar Bar;
-        Border ProgressPanel, FolderBox;
-        ListBox HistoryList;
+            FolderText, NowTitle, PercentText, StatusText, EmptyText, VersionText,
+            CompFilesLabel, CompError, CompQueueText, CompNowTitle, CompPercentText, CompStatusText, CompEmptyText, CompToolText;
+        Button MaxBtn, DownloadBtn, CancelBtn, UpdateBtn, ChangeFolderBtn, PasteBtn, BatchPasteBtn, BatchClearBtn,
+            CompAddBtn, CompClearQueueBtn, CompressBtn, CompCancelBtn, CompClearHistBtn;
+        RadioButton NavDownloadTab, NavCompressTab, QBest, QEdit, QAudio, SingleTab, BatchTab,
+            CompH264, CompH265, CompAv1, CompTarget, StrLight, StrBalanced, StrStrong,
+            Target10, Target25, Target50, Target100, ResOrig, Res1080, Res720, Res480,
+            FmtMp4, FmtSame, FmtMkv, FmtMov, FmtWebm, FmtAvi;
+        CheckBox PlaylistChk, CompGpuChk, CompMuteChk, CompSameFolderChk;
+        ProgressBar Bar, CompBar;
+        Border ProgressPanel, FolderBox, CompDropZone, CompProgressPanel;
+        ListBox HistoryList, CompFileList, CompHistoryList;
 
         string YtDlp { get { return Path.Combine(appDir, "yt-dlp.exe"); } }
         string SettingsFile { get { return Path.Combine(appDir, "settings.txt"); } }
         string HistoryFile { get { return Path.Combine(appDir, "history.txt"); } }
+        string CompHistoryFile { get { return Path.Combine(appDir, "comp_history.txt"); } }
         string BatchFile { get { return Path.Combine(appDir, "batch.txt"); } }
 
         public MainWindow()
@@ -114,6 +155,11 @@ namespace YtDownloader
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
                 root = (FrameworkElement)XamlReader.Load(s);
             Content = root;
+
+            DownloaderView = Find<FrameworkElement>("DownloaderView");
+            CompressorView = Find<FrameworkElement>("CompressorView");
+            NavDownloadTab = Find<RadioButton>("NavDownloadTab");
+            NavCompressTab = Find<RadioButton>("NavCompressTab");
 
             UrlBox = Find<TextBox>("UrlBox");
             UrlHint = Find<TextBlock>("UrlHint");
@@ -150,6 +196,53 @@ namespace YtDownloader
             SingleTab = Find<RadioButton>("SingleTab");
             BatchTab = Find<RadioButton>("BatchTab");
 
+            CompFilesLabel = Find<TextBlock>("CompFilesLabel");
+            CompError = Find<TextBlock>("CompError");
+            CompQueueText = Find<TextBlock>("CompQueueText");
+            CompNowTitle = Find<TextBlock>("CompNowTitle");
+            CompPercentText = Find<TextBlock>("CompPercentText");
+            CompStatusText = Find<TextBlock>("CompStatusText");
+            CompEmptyText = Find<TextBlock>("CompEmptyText");
+            CompToolText = Find<TextBlock>("CompToolText");
+            CompAddBtn = Find<Button>("CompAddBtn");
+            CompClearQueueBtn = Find<Button>("CompClearQueueBtn");
+            CompressBtn = Find<Button>("CompressBtn");
+            CompCancelBtn = Find<Button>("CompCancelBtn");
+            CompClearHistBtn = Find<Button>("CompClearHistBtn");
+            CompDropZone = Find<Border>("CompDropZone");
+            CompDropHint = Find<FrameworkElement>("CompDropHint");
+            CompFileList = Find<ListBox>("CompFileList");
+            CompHistoryList = Find<ListBox>("CompHistoryList");
+            CompProgressPanel = Find<Border>("CompProgressPanel");
+            CompBar = Find<ProgressBar>("CompBar");
+            StrengthPanel = Find<FrameworkElement>("StrengthPanel");
+            TargetMbPanel = Find<FrameworkElement>("TargetMbPanel");
+            TargetCustomBox = Find<TextBox>("TargetCustomBox");
+            CompH264 = Find<RadioButton>("CompH264");
+            CompH265 = Find<RadioButton>("CompH265");
+            CompAv1 = Find<RadioButton>("CompAv1");
+            CompTarget = Find<RadioButton>("CompTarget");
+            StrLight = Find<RadioButton>("StrLight");
+            StrBalanced = Find<RadioButton>("StrBalanced");
+            StrStrong = Find<RadioButton>("StrStrong");
+            Target10 = Find<RadioButton>("Target10");
+            Target25 = Find<RadioButton>("Target25");
+            Target50 = Find<RadioButton>("Target50");
+            Target100 = Find<RadioButton>("Target100");
+            ResOrig = Find<RadioButton>("ResOrig");
+            Res1080 = Find<RadioButton>("Res1080");
+            Res720 = Find<RadioButton>("Res720");
+            Res480 = Find<RadioButton>("Res480");
+            FmtMp4 = Find<RadioButton>("FmtMp4");
+            FmtSame = Find<RadioButton>("FmtSame");
+            FmtMkv = Find<RadioButton>("FmtMkv");
+            FmtMov = Find<RadioButton>("FmtMov");
+            FmtWebm = Find<RadioButton>("FmtWebm");
+            FmtAvi = Find<RadioButton>("FmtAvi");
+            CompGpuChk = Find<CheckBox>("CompGpuChk");
+            CompMuteChk = Find<CheckBox>("CompMuteChk");
+            CompSameFolderChk = Find<CheckBox>("CompSameFolderChk");
+
             Find<Button>("MinBtn").Click += delegate { WindowState = WindowState.Minimized; };
             MaxBtn.Click += delegate { WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; };
             Find<Button>("CloseBtn").Click += delegate { Close(); };
@@ -159,6 +252,9 @@ namespace YtDownloader
                 root.Margin = new Thickness(max ? 7 : 0);
                 MaxBtn.Content = max ? "" : "";
             };
+
+            NavDownloadTab.Checked += delegate { ApplyAppView(); };
+            NavCompressTab.Checked += delegate { ApplyAppView(); };
 
             UrlBox.TextChanged += delegate
             {
@@ -195,16 +291,58 @@ namespace YtDownloader
             HistoryList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnHistoryButton));
             Find<Button>("ClearBtn").Click += delegate { ClearHistory(); };
 
-            // Let people drag a link from the browser onto the window
+            // Compressor bindings
+            CompFileList.ItemsSource = compFiles;
+            CompFileList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnCompFileButton));
+            CompAddBtn.Click += delegate { BrowseCompFiles(); };
+            CompClearQueueBtn.Click += delegate
+            {
+                if (Busy) return;
+                compFiles.Clear();
+                UpdateCompQueueUi();
+            };
+            CompH264.Checked += delegate { UpdateCompMethodUi(); };
+            CompH265.Checked += delegate { UpdateCompMethodUi(); };
+            CompAv1.Checked += delegate { UpdateCompMethodUi(); };
+            CompTarget.Checked += delegate { UpdateCompMethodUi(); };
+            TargetCustomBox.TextChanged += delegate { CompError.Visibility = Visibility.Collapsed; };
+            CompressBtn.Click += delegate { StartCompress(); };
+            CompCancelBtn.Click += delegate { CancelCompress(); };
+            CompHistoryList.ItemsSource = compHistory;
+            CompHistoryList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnHistoryButton));
+            CompClearHistBtn.Click += delegate { ClearCompHistory(); };
+
+            // Drag & drop: links in Downloader, video files anywhere (auto-switches to Compress)
             AllowDrop = true;
             PreviewDragOver += (s, e) =>
             {
-                e.Effects = e.Data.GetDataPresent(DataFormats.Text) ? DragDropEffects.Copy : DragDropEffects.None;
+                if (!Busy && e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                    e.Effects = files != null && files.Any(IsVideoFile) ? DragDropEffects.Copy : DragDropEffects.None;
+                }
+                else if (!Busy && NavDownloadTab.IsChecked == true && e.Data.GetDataPresent(DataFormats.Text))
+                {
+                    e.Effects = DragDropEffects.Copy;
+                }
+                else
+                {
+                    e.Effects = DragDropEffects.None;
+                }
                 e.Handled = true;
             };
             PreviewDrop += (s, e) =>
             {
-                if (!Busy && e.Data.GetDataPresent(DataFormats.Text))
+                if (!Busy && e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                    if (files != null && files.Any(IsVideoFile))
+                    {
+                        NavCompressTab.IsChecked = true;
+                        AddCompFiles(files.Where(IsVideoFile));
+                    }
+                }
+                else if (!Busy && NavDownloadTab.IsChecked == true && e.Data.GetDataPresent(DataFormats.Text))
                 {
                     string text = ((string)e.Data.GetData(DataFormats.Text)).Trim();
                     if (BatchTab.IsChecked == true) AppendBatch(text);
@@ -218,6 +356,9 @@ namespace YtDownloader
 
             LoadSettings();
             LoadHistory();
+            LoadCompHistory();
+            UpdateCompQueueUi();
+            UpdateCompMethodUi();
             loading = false;
         }
 
@@ -570,6 +711,30 @@ namespace YtDownloader
             return FindExe("ffmpeg.exe", extra);
         }
 
+        string FindFfprobe()
+        {
+            var extra = new List<string> { appDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WinGet\Links") };
+            extra.AddRange(WingetPackageDirs("Gyan.FFmpeg", "bin"));
+            return FindExe("ffprobe.exe", extra);
+        }
+
+        static bool TestFfmpegEncoder(string ffmpeg, string encoder)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(ffmpeg, "-hide_banner -loglevel error -f lavfi -i color=c=black:s=64x64:d=0.1 -vframes 1 -c:v " + encoder + " -f null -")
+                {
+                    UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    p.WaitForExit(3000);
+                    return p.HasExited && p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+
         void RefreshToolInfo()
         {
             new Thread(() =>
@@ -591,10 +756,65 @@ namespace YtDownloader
                     }
                 }
                 catch { }
+
+                string ffmpeg = FindFfmpeg();
+                string ffprobe = FindFfprobe();
+                string deno = FindDeno();
+                bool svtAv1 = false;
+                string gpuVendor = null;
+
+                if (ffmpeg != null)
+                {
+                    try
+                    {
+                        var psi = new ProcessStartInfo(ffmpeg, "-hide_banner -encoders")
+                        {
+                            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+                        };
+                        using (var p = Process.Start(psi))
+                        {
+                            string enc = p.StandardOutput.ReadToEnd();
+                            p.WaitForExit();
+                            svtAv1 = enc.Contains("libsvtav1");
+                            if (enc.Contains("h264_nvenc") && TestFfmpegEncoder(ffmpeg, "h264_nvenc")) gpuVendor = "nvenc";
+                            else if (enc.Contains("h264_qsv") && TestFfmpegEncoder(ffmpeg, "h264_qsv")) gpuVendor = "qsv";
+                            else if (enc.Contains("h264_amf") && TestFfmpegEncoder(ffmpeg, "h264_amf")) gpuVendor = "amf";
+                        }
+                    }
+                    catch { }
+                }
+
                 string text = "yt-dlp " + version
-                    + "    ·    FFmpeg " + (FindFfmpeg() != null ? "✓" : "missing")
-                    + "    ·    Deno " + (FindDeno() != null ? "✓" : "missing");
-                Dispatcher.BeginInvoke(new Action(() => VersionText.Text = text));
+                    + "    ·    FFmpeg " + (ffmpeg != null ? "✓" : "missing")
+                    + "    ·    Deno " + (deno != null ? "✓" : "missing");
+
+                string gpuLabel = gpuVendor == "nvenc" ? "NVIDIA NVENC ✓"
+                    : gpuVendor == "qsv" ? "Intel QSV ✓"
+                    : gpuVendor == "amf" ? "AMD AMF ✓"
+                    : "none detected";
+
+                string compText = "FFmpeg " + (ffmpeg != null ? "✓" : "missing")
+                    + "    ·    FFprobe " + (ffprobe != null ? "✓" : "missing")
+                    + "    ·    SVT-AV1 " + (svtAv1 ? "✓" : "missing")
+                    + "    ·    GPU: " + gpuLabel;
+
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    VersionText.Text = text;
+                    CompToolText.Text = compText;
+                    hasSvtAv1 = svtAv1;
+                    compGpuVendor = gpuVendor;
+                    CompGpuChk.IsEnabled = !Busy && gpuVendor != null;
+                    if (gpuVendor == null)
+                    {
+                        CompGpuChk.IsChecked = false;
+                        CompGpuChk.ToolTip = "No supported hardware video encoder (NVENC / QSV / AMF) detected on this PC.";
+                    }
+                    else
+                    {
+                        CompGpuChk.ToolTip = "Uses " + gpuLabel.Replace(" ✓", "") + " for much faster compression.";
+                    }
+                }));
             }) { IsBackground = true }.Start();
         }
 
@@ -743,6 +963,7 @@ namespace YtDownloader
             QBest.IsEnabled = QEdit.IsEnabled = QAudio.IsEnabled = PlaylistChk.IsEnabled = !busy;
             ChangeFolderBtn.IsEnabled = !busy;
             UpdateBtn.IsEnabled = !busy;
+            NavDownloadTab.IsEnabled = NavCompressTab.IsEnabled = !busy;
         }
 
         bool Run(string args)
@@ -969,15 +1190,752 @@ namespace YtDownloader
             catch { }
         }
 
+        // ---------------------------------------------------------------- video compressor
+
+        static readonly HashSet<string> VideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".wmv", ".flv", ".ts", ".mts", ".m2ts",
+            ".mpg", ".mpeg", ".3gp", ".ogv", ".vob", ".asf", ".gif", ".apng", ".webp"
+        };
+
+        static bool IsVideoFile(string path)
+        {
+            try { return File.Exists(path) && VideoExtensions.Contains(Path.GetExtension(path)); }
+            catch { return false; }
+        }
+
+        void ApplyAppView()
+        {
+            if (DownloaderView == null || CompressorView == null) return;
+            bool comp = NavCompressTab.IsChecked == true;
+            DownloaderView.Visibility = comp ? Visibility.Collapsed : Visibility.Visible;
+            CompressorView.Visibility = comp ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void UpdateCompMethodUi()
+        {
+            if (StrengthPanel == null || TargetMbPanel == null) return;
+            bool target = CompTarget.IsChecked == true;
+            StrengthPanel.Visibility = target ? Visibility.Collapsed : Visibility.Visible;
+            TargetMbPanel.Visibility = target ? Visibility.Visible : Visibility.Collapsed;
+            CompGpuChk.Visibility = target ? Visibility.Collapsed : Visibility.Visible;
+            CompError.Visibility = Visibility.Collapsed;
+        }
+
+        void UpdateCompQueueUi()
+        {
+            int n = compFiles.Count;
+            CompDropHint.Visibility = n == 0 ? Visibility.Visible : Visibility.Collapsed;
+            CompFilesLabel.Text = n == 0 ? "VIDEO FILES TO COMPRESS" : "VIDEO FILES TO COMPRESS (" + n + ")";
+            CompClearQueueBtn.IsEnabled = !Busy && n > 0;
+            CompError.Visibility = Visibility.Collapsed;
+            if (!Busy)
+                CompressBtn.Content = n > 1 ? "Compress all " + n + " videos" : "Compress";
+        }
+
+        void BrowseCompFiles()
+        {
+            if (Busy) return;
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Select video files to compress",
+                Multiselect = true,
+                Filter = "Video & animation files|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.mts;*.m2ts;*.mpg;*.mpeg;*.3gp;*.ogv;*.vob;*.asf;*.gif;*.apng;*.webp|All files|*.*"
+            };
+            if (dlg.ShowDialog(this) == true)
+                AddCompFiles(dlg.FileNames);
+        }
+
+        void AddCompFiles(IEnumerable<string> paths)
+        {
+            foreach (var p in paths)
+            {
+                if (!File.Exists(p)) continue;
+                if (compFiles.Any(f => string.Equals(f.FilePath, p, StringComparison.OrdinalIgnoreCase))) continue;
+                long size = 0;
+                try { size = new FileInfo(p).Length; }
+                catch { }
+                compFiles.Add(new CompFileItem { FilePath = p, SizeBytes = size });
+            }
+            UpdateCompQueueUi();
+        }
+
+        void OnCompFileButton(object sender, RoutedEventArgs e)
+        {
+            if (Busy) return;
+            var btn = e.OriginalSource as Button;
+            if (btn == null) return;
+            var item = btn.DataContext as CompFileItem;
+            if (item == null) return;
+            compFiles.Remove(item);
+            UpdateCompQueueUi();
+        }
+
+        void LoadCompHistory()
+        {
+            try
+            {
+                if (File.Exists(CompHistoryFile))
+                {
+                    foreach (var line in File.ReadAllLines(CompHistoryFile, Utf8))
+                    {
+                        var p = line.Split('\t');
+                        if (p.Length < 3) continue;
+                        DateTime when;
+                        if (!DateTime.TryParse(p[0], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out when))
+                            when = DateTime.Now;
+                        compHistory.Add(new HistoryItem
+                        {
+                            When = when,
+                            Title = p[1],
+                            FilePath = p[2],
+                            Note = p.Length >= 4 ? p[3] : null
+                        });
+                    }
+                }
+            }
+            catch { }
+            UpdateCompEmptyState();
+        }
+
+        void SaveCompHistory()
+        {
+            try
+            {
+                File.WriteAllLines(CompHistoryFile, compHistory.Take(300).Select(h =>
+                    h.When.ToString("o") + "\t" + h.Title.Replace('\t', ' ') + "\t" + h.FilePath + "\t" + (h.Note ?? "")), Utf8);
+            }
+            catch { }
+        }
+
+        void AddCompHistory(string file, string note)
+        {
+            foreach (var old in compHistory.Where(h => string.Equals(h.FilePath, file, StringComparison.OrdinalIgnoreCase)).ToList())
+                compHistory.Remove(old);
+            compHistory.Insert(0, new HistoryItem
+            {
+                Title = Path.GetFileNameWithoutExtension(file),
+                FilePath = file,
+                When = DateTime.Now,
+                Note = note
+            });
+            SaveCompHistory();
+            UpdateCompEmptyState();
+            CompHistoryList.ScrollIntoView(compHistory[0]);
+        }
+
+        void ClearCompHistory()
+        {
+            if (compHistory.Count == 0) return;
+            var r = MessageBox.Show(this, "Clear the list of recent compressions?\n\nYour compressed files will NOT be deleted.",
+                "Clear list", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            if (r != MessageBoxResult.OK) return;
+            compHistory.Clear();
+            SaveCompHistory();
+            UpdateCompEmptyState();
+        }
+
+        void UpdateCompEmptyState()
+        {
+            CompEmptyText.Visibility = compHistory.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        double GetTargetMb()
+        {
+            string custom = TargetCustomBox.Text.Trim();
+            if (custom.Length > 0)
+            {
+                double val;
+                if (double.TryParse(custom, NumberStyles.Float, CultureInfo.InvariantCulture, out val) && val > 0)
+                    return val;
+                return -1;
+            }
+            if (Target10.IsChecked == true) return 10;
+            if (Target50.IsChecked == true) return 50;
+            if (Target100.IsChecked == true) return 100;
+            return 25;
+        }
+
+        string GetOutputExtension(string inputPath)
+        {
+            if (FmtSame.IsChecked == true)
+            {
+                string ext = Path.GetExtension(inputPath);
+                if (!string.IsNullOrEmpty(ext)) return ext.ToLowerInvariant();
+            }
+            if (FmtMkv.IsChecked == true) return ".mkv";
+            if (FmtMov.IsChecked == true) return ".mov";
+            if (FmtWebm.IsChecked == true) return ".webm";
+            if (FmtAvi.IsChecked == true) return ".avi";
+            return ".mp4";
+        }
+
+        string GetUniqueOutputPath(string inputPath)
+        {
+            string dir = CompSameFolderChk.IsChecked == true ? Path.GetDirectoryName(inputPath) : saveFolder;
+            Directory.CreateDirectory(dir);
+            string ext = GetOutputExtension(inputPath);
+            string baseName = Path.GetFileNameWithoutExtension(inputPath) + " (compressed)";
+            string candidate = Path.Combine(dir, baseName + ext);
+            int n = 2;
+            while (File.Exists(candidate))
+            {
+                candidate = Path.Combine(dir, baseName + " (" + n + ")" + ext);
+                n++;
+            }
+            return candidate;
+        }
+
+        void SetCompBusy(bool busy)
+        {
+            CompressBtn.IsEnabled = !busy;
+            if (busy)
+                CompressBtn.Content = compQueue.Count > 1
+                    ? "Compressing " + (compIndex + 1) + " of " + compQueue.Count + "..."
+                    : "Compressing...";
+            else
+                UpdateCompQueueUi();
+
+            CompCancelBtn.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            CompAddBtn.IsEnabled = !busy;
+            CompClearQueueBtn.IsEnabled = !busy && compFiles.Count > 0;
+            CompH264.IsEnabled = CompH265.IsEnabled = CompAv1.IsEnabled = CompTarget.IsEnabled = !busy;
+            StrLight.IsEnabled = StrBalanced.IsEnabled = StrStrong.IsEnabled = !busy;
+            Target10.IsEnabled = Target25.IsEnabled = Target50.IsEnabled = Target100.IsEnabled = TargetCustomBox.IsEnabled = !busy;
+            ResOrig.IsEnabled = Res1080.IsEnabled = Res720.IsEnabled = Res480.IsEnabled = !busy;
+            FmtMp4.IsEnabled = FmtSame.IsEnabled = FmtMkv.IsEnabled = FmtMov.IsEnabled = FmtWebm.IsEnabled = FmtAvi.IsEnabled = !busy;
+            CompGpuChk.IsEnabled = !busy && compGpuVendor != null;
+            CompMuteChk.IsEnabled = CompSameFolderChk.IsEnabled = !busy;
+            NavDownloadTab.IsEnabled = NavCompressTab.IsEnabled = !busy;
+        }
+
+        void StartCompress()
+        {
+            if (Busy) return;
+            CompError.Visibility = Visibility.Collapsed;
+
+            if (compFiles.Count == 0)
+            {
+                CompError.Text = "Add at least one video file first.";
+                CompError.Visibility = Visibility.Visible;
+                return;
+            }
+            string ffmpeg = FindFfmpeg();
+            if (ffmpeg == null)
+            {
+                ShowError("FFmpeg wasn't found.", "Install FFmpeg (e.g. winget install Gyan.FFmpeg) or place ffmpeg.exe in:\n" + appDir);
+                return;
+            }
+            if (CompTarget.IsChecked == true && GetTargetMb() <= 0)
+            {
+                CompError.Text = "Enter a valid target size in MB (for example: 15).";
+                CompError.Visibility = Visibility.Visible;
+                TargetCustomBox.Focus();
+                return;
+            }
+            if (CompAv1.IsChecked == true && !hasSvtAv1)
+            {
+                ShowError("SVT-AV1 encoder not found.", "Your FFmpeg build doesn't include libsvtav1. Try H.265 (High Efficiency) instead.");
+                return;
+            }
+
+            compQueue.Clear();
+            compQueue.AddRange(compFiles);
+            compFailed.Clear();
+            compIndex = 0;
+            compDoneCount = 0;
+            compCancelled = false;
+            compRunning = true;
+            SetCompBusy(true);
+            StartNextCompress();
+        }
+
+        void StartNextCompress()
+        {
+            var item = compQueue[compIndex];
+            CompQueueText.Visibility = compQueue.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            CompQueueText.Text = "VIDEO " + (compIndex + 1) + " OF " + compQueue.Count
+                + (compDoneCount > 0 ? "    ·    " + compDoneCount + " DONE" : "")
+                + (compFailed.Count > 0 ? "    ·    " + compFailed.Count + " FAILED" : "");
+
+            CompNowTitle.Text = item.FileName;
+            CompPercentText.Text = "0%";
+            CompBar.Value = 0;
+            CompBar.Foreground = (Brush)root.FindResource("Accent");
+            CompStatusText.Foreground = (Brush)root.FindResource("Muted");
+            CompStatusText.Text = "Analyzing video...";
+            CompProgressPanel.Visibility = Visibility.Visible;
+            SetCompBusy(true);
+
+            compPass = 1;
+            compTotalPasses = CompTarget.IsChecked == true ? 2 : 1;
+            compLastErr = null;
+            compDurationSec = 0;
+
+            string ffmpeg = FindFfmpeg();
+            string ffprobe = FindFfprobe();
+            bool isTarget = CompTarget.IsChecked == true;
+            double targetMb = isTarget ? GetTargetMb() : 0;
+
+            try { compCurrentOut = GetUniqueOutputPath(item.FilePath); }
+            catch (Exception ex)
+            {
+                compFailed.Add(new KeyValuePair<string, string>(item.FileName, ex.Message));
+                AdvanceCompQueue();
+                return;
+            }
+
+            compTempPrefix = Path.Combine(Path.GetTempPath(), "ytdl_pass_" + Guid.NewGuid().ToString("N"));
+
+            new Thread(() =>
+            {
+                double dur = ProbeDurationSeconds(ffprobe, ffmpeg, item.FilePath);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (compCancelled) { FinishCompRun(); return; }
+                    compDurationSec = dur;
+                    if (isTarget && dur <= 0.1)
+                    {
+                        compFailed.Add(new KeyValuePair<string, string>(item.FileName, "Couldn't read video duration for 2-pass target sizing."));
+                        AdvanceCompQueue();
+                        return;
+                    }
+                    LaunchCompPass(ffmpeg, item.FilePath, targetMb);
+                }));
+            }) { IsBackground = true }.Start();
+        }
+
+        static double ProbeDurationSeconds(string ffprobe, string ffmpeg, string filePath)
+        {
+            if (ffprobe != null)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo(ffprobe, "-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 " + Q(filePath))
+                    {
+                        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+                    };
+                    using (var p = Process.Start(psi))
+                    {
+                        string outStr = p.StandardOutput.ReadToEnd().Trim();
+                        p.WaitForExit(10000);
+                        double d;
+                        if (double.TryParse(outStr, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0)
+                            return d;
+                    }
+                }
+                catch { }
+            }
+            if (ffmpeg != null)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo(ffmpeg, "-hide_banner -i " + Q(filePath))
+                    {
+                        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+                    };
+                    using (var p = Process.Start(psi))
+                    {
+                        string err = p.StandardError.ReadToEnd();
+                        p.WaitForExit(10000);
+                        var m = System.Text.RegularExpressions.Regex.Match(err, @"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)");
+                        if (m.Success)
+                        {
+                            return int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * 3600.0
+                                + int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) * 60.0
+                                + double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+                catch { }
+            }
+            return 0;
+        }
+
+        string BuildScaleFilter()
+        {
+            if (Res1080.IsChecked == true) return "scale=-2:'min(ih,1080)'";
+            if (Res720.IsChecked == true) return "scale=-2:'min(ih,720)'";
+            if (Res480.IsChecked == true) return "scale=-2:'min(ih,480)'";
+            return "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+        }
+
+        static void AddAudioArgs(List<string> args, string outExt, bool mute, int kbps)
+        {
+            if (mute || outExt == ".gif" || outExt == ".apng")
+            {
+                args.Add("-an");
+                return;
+            }
+            if (outExt == ".webm")
+                args.AddRange(new[] { "-c:a", "libopus", "-b:a", kbps + "k" });
+            else if (outExt == ".avi")
+                args.AddRange(new[] { "-c:a", "libmp3lame", "-b:a", Math.Max(kbps, 160) + "k" });
+            else if (outExt == ".wmv" || outExt == ".asf")
+                args.AddRange(new[] { "-c:a", "wmav2", "-b:a", kbps + "k" });
+            else if (outExt == ".mpg" || outExt == ".mpeg" || outExt == ".vob")
+                args.AddRange(new[] { "-c:a", "mp2", "-b:a", Math.Max(kbps, 192) + "k" });
+            else if (outExt == ".ogv")
+                args.AddRange(new[] { "-c:a", "libvorbis", "-b:a", kbps + "k" });
+            else
+                args.AddRange(new[] { "-c:a", "aac", "-b:a", kbps + "k" });
+        }
+
+        void LaunchCompPass(string ffmpeg, string inputPath, double targetMb)
+        {
+            var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", Q(inputPath) };
+            args.AddRange(new[] { "-vf", Q(BuildScaleFilter()) });
+
+            bool mute = CompMuteChk.IsChecked == true;
+            int strength = StrLight.IsChecked == true ? 0 : StrStrong.IsChecked == true ? 2 : 1;
+            string outExt = (Path.GetExtension(compCurrentOut) ?? ".mp4").ToLowerInvariant();
+            bool faststart = outExt == ".mp4" || outExt == ".mov" || outExt == ".m4v";
+
+            if (outExt == ".gif")
+            {
+                args.AddRange(new[] { "-c:v", "gif", "-an", Q(compCurrentOut) });
+                CompStatusText.Text = "Re-encoding to GIF...";
+            }
+            else if (outExt == ".wmv" || outExt == ".asf")
+            {
+                args.AddRange(new[] { "-c:v", "wmv2", "-q:v", strength == 0 ? "3" : strength == 2 ? "8" : "5" });
+                AddAudioArgs(args, outExt, mute, 128);
+                args.Add(Q(compCurrentOut));
+                CompStatusText.Text = "Compressing as WMV...";
+            }
+            else if (outExt == ".mpg" || outExt == ".mpeg" || outExt == ".vob")
+            {
+                args.AddRange(new[] { "-c:v", "mpeg2video", "-q:v", strength == 0 ? "3" : strength == 2 ? "8" : "5" });
+                AddAudioArgs(args, outExt, mute, 192);
+                args.Add(Q(compCurrentOut));
+                CompStatusText.Text = "Compressing as MPEG-2...";
+            }
+            else if (outExt == ".ogv")
+            {
+                args.AddRange(new[] { "-c:v", "libtheora", "-q:v", strength == 0 ? "8" : strength == 2 ? "4" : "6" });
+                AddAudioArgs(args, outExt, mute, 128);
+                args.Add(Q(compCurrentOut));
+                CompStatusText.Text = "Compressing as OGV...";
+            }
+            else if (CompTarget.IsChecked == true)
+            {
+                int audioKbps = mute ? 0 : (targetMb <= 15 ? 96 : 128);
+                double totalBits = targetMb * 8192.0 * 1024.0 * 0.96;
+                int videoKbps = Math.Max(100, (int)((totalBits / compDurationSec - audioKbps * 1000.0) / 1000.0));
+
+                if (outExt == ".webm")
+                {
+                    args.AddRange(new[] { "-c:v", "libvpx-vp9", "-b:v", videoKbps + "k", "-pass", compPass.ToString(CultureInfo.InvariantCulture), "-passlogfile", Q(compTempPrefix) });
+                    if (compPass == 1)
+                    {
+                        args.AddRange(new[] { "-an", "-f", "webm", "NUL" });
+                        CompStatusText.Text = "Pass 1 of 2 (analyzing VP9 bitrate)...";
+                    }
+                    else
+                    {
+                        AddAudioArgs(args, outExt, mute, audioKbps);
+                        args.Add(Q(compCurrentOut));
+                        CompStatusText.Text = "Pass 2 of 2 (encoding WebM to ~" + targetMb.ToString("0.#", CultureInfo.InvariantCulture) + " MB)...";
+                    }
+                }
+                else
+                {
+                    args.AddRange(new[] { "-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p", "-b:v", videoKbps + "k" });
+                    args.AddRange(new[] { "-pass", compPass.ToString(CultureInfo.InvariantCulture), "-passlogfile", Q(compTempPrefix) });
+                    if (compPass == 1)
+                    {
+                        args.AddRange(new[] { "-an", "-f", "mp4", "NUL" });
+                        CompStatusText.Text = "Pass 1 of 2 (analyzing motion & bitrate)...";
+                    }
+                    else
+                    {
+                        AddAudioArgs(args, outExt, mute, audioKbps);
+                        if (faststart) args.AddRange(new[] { "-movflags", "+faststart" });
+                        args.Add(Q(compCurrentOut));
+                        CompStatusText.Text = "Pass 2 of 2 (encoding to ~" + targetMb.ToString("0.#", CultureInfo.InvariantCulture) + " MB)...";
+                    }
+                }
+            }
+            else if (outExt == ".webm")
+            {
+                if (CompAv1.IsChecked == true)
+                {
+                    int crf = strength == 0 ? 28 : strength == 2 ? 38 : 33;
+                    args.AddRange(new[] { "-c:v", "libsvtav1", "-preset", "6", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" });
+                    CompStatusText.Text = "Compressing to WebM (SVT-AV1, CRF " + crf + ")...";
+                }
+                else
+                {
+                    int crf = strength == 0 ? 26 : strength == 2 ? 36 : 31;
+                    args.AddRange(new[] { "-c:v", "libvpx-vp9", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-b:v", "0", "-pix_fmt", "yuv420p" });
+                    CompStatusText.Text = "Compressing to WebM (VP9, CRF " + crf + ")...";
+                }
+                AddAudioArgs(args, outExt, mute, 128);
+                args.Add(Q(compCurrentOut));
+            }
+            else
+            {
+                bool useGpu = CompGpuChk.IsChecked == true && compGpuVendor != null;
+                string codec = (outExt == ".avi" || outExt == ".flv" || outExt == ".3gp")
+                    ? "h264"
+                    : (CompAv1.IsChecked == true ? "av1" : CompH265.IsChecked == true ? "hevc" : "h264");
+
+                if (useGpu)
+                {
+                    string enc = codec + "_" + compGpuVendor;
+                    int cq = codec == "h264" ? (strength == 0 ? 20 : strength == 2 ? 29 : 24)
+                        : codec == "hevc" ? (strength == 0 ? 22 : strength == 2 ? 31 : 26)
+                        : (strength == 0 ? 26 : strength == 2 ? 36 : 31);
+
+                    args.AddRange(new[] { "-c:v", enc });
+                    if (compGpuVendor == "nvenc")
+                        args.AddRange(new[] { "-preset", "p5", "-rc", "vbr", "-cq", cq.ToString(CultureInfo.InvariantCulture), "-b:v", "0" });
+                    else if (compGpuVendor == "qsv")
+                        args.AddRange(new[] { "-preset", "medium", "-global_quality", cq.ToString(CultureInfo.InvariantCulture) });
+                    else
+                        args.AddRange(new[] { "-quality", "balanced", "-rc", "cqp", "-qp_i", cq.ToString(CultureInfo.InvariantCulture), "-qp_p", cq.ToString(CultureInfo.InvariantCulture) });
+
+                    if (codec == "hevc" && faststart) args.AddRange(new[] { "-tag:v", "hvc1" });
+                    CompStatusText.Text = "Compressing with GPU (" + enc + ")...";
+                }
+                else if (codec == "av1")
+                {
+                    int crf = strength == 0 ? 28 : strength == 2 ? 38 : 33;
+                    args.AddRange(new[] { "-c:v", "libsvtav1", "-preset", "6", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" });
+                    CompStatusText.Text = "Compressing with SVT-AV1 (CRF " + crf + ")...";
+                }
+                else if (codec == "hevc")
+                {
+                    int crf = strength == 0 ? 23 : strength == 2 ? 30 : 26;
+                    args.AddRange(new[] { "-c:v", "libx265", "-preset", "medium", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" });
+                    if (faststart) args.AddRange(new[] { "-tag:v", "hvc1" });
+                    CompStatusText.Text = "Compressing with H.265 (CRF " + crf + ")...";
+                }
+                else
+                {
+                    int crf = strength == 0 ? 20 : strength == 2 ? 28 : 23;
+                    args.AddRange(new[] { "-c:v", "libx264", "-preset", "medium", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" });
+                    CompStatusText.Text = "Compressing with H.264 (CRF " + crf + ")...";
+                }
+
+                AddAudioArgs(args, outExt, mute, 128);
+                if (faststart) args.AddRange(new[] { "-movflags", "+faststart" });
+                args.Add(Q(compCurrentOut));
+            }
+
+            args.AddRange(new[] { "-progress", "pipe:1", "-nostats" });
+
+            var psi = new ProcessStartInfo(ffmpeg, string.Join(" ", args))
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Utf8,
+                StandardErrorEncoding = Utf8
+            };
+
+            var p = new Process { StartInfo = psi };
+            p.OutputDataReceived += (s, e) =>
+            {
+                if (e.Data != null) Dispatcher.BeginInvoke(new Action(() => OnCompProgressLine(e.Data)));
+            };
+            p.ErrorDataReceived += (s, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data))
+                    Dispatcher.BeginInvoke(new Action(() => compLastErr = e.Data.Trim()));
+            };
+
+            try { p.Start(); }
+            catch (Exception ex)
+            {
+                compFailed.Add(new KeyValuePair<string, string>(compQueue[compIndex].FileName, ex.Message));
+                AdvanceCompQueue();
+                return;
+            }
+
+            compProc = p;
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+
+            new Thread(() =>
+            {
+                p.WaitForExit();
+                int code = p.ExitCode;
+                Dispatcher.BeginInvoke(new Action(() => OnCompExit(code)));
+            }) { IsBackground = true }.Start();
+        }
+
+        void OnCompProgressLine(string line)
+        {
+            if (line.StartsWith("out_time_us=") && compDurationSec > 0)
+            {
+                long us;
+                if (long.TryParse(line.Substring(12).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out us))
+                {
+                    double rawPct = Math.Min(100.0, Math.Max(0.0, (us / 1000000.0) / compDurationSec * 100.0));
+                    double totalPct = compTotalPasses == 2
+                        ? (compPass == 1 ? rawPct * 0.5 : 50.0 + rawPct * 0.5)
+                        : rawPct;
+                    CompBar.Value = totalPct;
+                    CompPercentText.Text = Math.Floor(totalPct) + "%";
+                }
+            }
+            else if (line.StartsWith("speed="))
+            {
+                string spd = line.Substring(6).Trim();
+                if (spd.Length > 0 && spd != "N/A")
+                {
+                    string prefix = compTotalPasses == 2 ? "Pass " + compPass + " of 2" : "Compressing";
+                    CompStatusText.Text = prefix + "    ·    Speed " + spd;
+                }
+            }
+        }
+
+        void CleanupTempPassFiles()
+        {
+            if (string.IsNullOrEmpty(compTempPrefix)) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(compTempPrefix);
+                string name = Path.GetFileName(compTempPrefix);
+                foreach (var f in Directory.GetFiles(dir, name + "*"))
+                    File.Delete(f);
+            }
+            catch { }
+        }
+
+        void OnCompExit(int code)
+        {
+            compProc = null;
+
+            if (compCancelled)
+            {
+                CleanupTempPassFiles();
+                try { if (File.Exists(compCurrentOut)) File.Delete(compCurrentOut); }
+                catch { }
+                FinishCompRun();
+                return;
+            }
+
+            if (code == 0 && compPass < compTotalPasses)
+            {
+                compPass++;
+                LaunchCompPass(FindFfmpeg(), compQueue[compIndex].FilePath, GetTargetMb());
+                return;
+            }
+
+            CleanupTempPassFiles();
+
+            var item = compQueue[compIndex];
+            if (code == 0 && File.Exists(compCurrentOut))
+            {
+                long outSize = 0;
+                try { outSize = new FileInfo(compCurrentOut).Length; }
+                catch { }
+                string note;
+                if (item.SizeBytes > 0 && outSize > 0)
+                {
+                    int pct = (int)Math.Round((1.0 - (double)outSize / item.SizeBytes) * 100.0);
+                    string diff = pct >= 0 ? pct + "% smaller" : Math.Abs(pct) + "% larger";
+                    note = CompFileItem.FormatBytes(item.SizeBytes) + " → " + CompFileItem.FormatBytes(outSize) + " (" + diff + ")";
+                }
+                else
+                {
+                    note = CompFileItem.FormatBytes(outSize);
+                }
+                compDoneCount++;
+                AddCompHistory(compCurrentOut, note);
+            }
+            else
+            {
+                try { if (File.Exists(compCurrentOut)) File.Delete(compCurrentOut); }
+                catch { }
+                compFailed.Add(new KeyValuePair<string, string>(item.FileName, compLastErr ?? "FFmpeg exited with code " + code));
+            }
+
+            AdvanceCompQueue();
+        }
+
+        void AdvanceCompQueue()
+        {
+            compIndex++;
+            if (compIndex < compQueue.Count && !compCancelled)
+            {
+                StartNextCompress();
+                return;
+            }
+            FinishCompRun();
+        }
+
+        void FinishCompRun()
+        {
+            compRunning = false;
+            SetCompBusy(false);
+
+            var green = new SolidColorBrush(Color.FromRgb(0x3D, 0xDC, 0x97));
+            var amber = new SolidColorBrush(Color.FromRgb(0xF5, 0xB9, 0x4A));
+            var danger = (Brush)root.FindResource("Danger");
+            CompPercentText.Text = "";
+
+            if (compCancelled)
+            {
+                CompQueueText.Visibility = Visibility.Collapsed;
+                CompNowTitle.Text = "Compression cancelled";
+                CompBar.Value = 0;
+                CompStatusText.Text = compDoneCount > 0
+                    ? compDoneCount + " of " + compQueue.Count + " finished before you cancelled."
+                    : "Cancelled. No partial files were kept.";
+                return;
+            }
+
+            if (compFailed.Count == 0)
+            {
+                CompBar.Value = 100;
+                CompPercentText.Text = "100%";
+                CompBar.Foreground = CompStatusText.Foreground = green;
+                if (compQueue.Count > 1)
+                {
+                    CompQueueText.Text = "BATCH COMPLETE";
+                    CompNowTitle.Text = "All " + compQueue.Count + " videos compressed";
+                    CompStatusText.Text = "Done! Check Recent Compressions below to play or open them.";
+                }
+                else if (compHistory.Count > 0)
+                {
+                    CompStatusText.Text = "Done! " + compHistory[0].Note;
+                }
+                compFiles.Clear();
+                UpdateCompQueueUi();
+                return;
+            }
+
+            CompBar.Value = compDoneCount == 0 ? 0 : 100;
+            CompBar.Foreground = CompStatusText.Foreground = compDoneCount == 0 ? danger : amber;
+            CompNowTitle.Text = compDoneCount == 0 ? "Compression failed" : compDoneCount + " compressed, " + compFailed.Count + " failed";
+            CompStatusText.Text = string.Join("\n", compFailed.Take(2).Select(f => "• " + f.Key + "  —  " + f.Value));
+        }
+
+        void CancelCompress()
+        {
+            if (compProc == null) return;
+            compCancelled = true;
+            CompStatusText.Text = "Cancelling...";
+            KillTree(compProc);
+        }
+
         void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             SaveBatchText();
             if (!Busy) return;
-            var r = MessageBox.Show(this, "A download is still running. Stop it and close?", "YouTube Downloader",
+            string what = (compRunning || compProc != null) ? "A video compression is still running." : "A download is still running.";
+            var r = MessageBox.Show(this, what + " Stop it and close?", "YouTube Downloader",
                 MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (r != MessageBoxResult.Yes) { e.Cancel = true; return; }
             cancelled = true;
+            compCancelled = true;
             if (proc != null) KillTree(proc);
+            if (compProc != null) KillTree(compProc);
+            CleanupTempPassFiles();
         }
     }
 

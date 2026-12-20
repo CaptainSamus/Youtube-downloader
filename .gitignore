@@ -4,5 +4,6 @@
 # Personal data the app saves next to itself
 settings.txt
 history.txt
+comp_history.txt
 batch.txt
 Downloads/
