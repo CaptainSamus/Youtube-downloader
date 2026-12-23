@@ -121,36 +121,41 @@ namespace YtDownloader
 
         // State of the video trimmer
         Process trimProc;
-        bool trimRunning, trimCancelled, trimTriedFast;
-        int trimPass, trimTotalPasses;
-        double trimSourceDurSec, trimStartSec, trimKeepDurSec;
+        bool trimRunning, trimCancelled, trimTriedFast, trimPlaying, trimPlayerReady;
+        int trimPass, trimTotalPasses, trimDragMode; // trimDragMode: 0=none, 1=left, 2=right, 3=scrub
+        double trimSourceDurSec, trimStartSec, trimEndSec, trimKeepDurSec, trimPlayheadSec;
         long trimSourceBytes;
         string trimSourcePath, trimCurrentOut, trimTempPrefix, trimLastErr;
+        System.Windows.Threading.DispatcherTimer trimTimer;
 
         bool Busy { get { return running || proc != null || compRunning || compProc != null || reencRunning || reencProc != null || trimRunning || trimProc != null; } }
 
         FrameworkElement root, DownloaderView, CompressorView, ReencodeView, TrimView, SinglePanel, BatchPanel, StrengthPanel, TargetMbPanel, CompDropHint, ReencDropHint,
-            TrimFileHint, TrimEdgesPanel, TrimRangePanel, TrimTargetPanel;
-        TextBox UrlBox, BatchBox, TargetCustomBox, TrimCutStartBox, TrimCutEndBox, TrimFromBox, TrimToBox, TrimTargetCustomBox;
+            TrimFileHint, TrimTargetPanel, TrimVideoClickArea;
+        Grid TrimTrackGrid;
+        System.Windows.Controls.Primitives.UniformGrid TrimFilmstrip;
+        MediaElement TrimPlayer;
+        TextBox UrlBox, BatchBox, TargetCustomBox, TrimTargetCustomBox;
         TextBlock UrlHint, UrlError, LinkLabel, BatchHint, BatchCount, QueueText,
             FolderText, NowTitle, PercentText, StatusText, EmptyText, VersionText,
             CompFilesLabel, CompError, CompQueueText, CompNowTitle, CompPercentText, CompStatusText, CompEmptyText, CompToolText,
             ReencFilesLabel, ReencError, ReencQueueText, ReencNowTitle, ReencPercentText, ReencStatusText, ReencEmptyText, ReencToolText,
-            TrimFileText, TrimInfoText, TrimError, TrimPreviewText, TrimNowTitle, TrimPercentText, TrimStatusText, TrimEmptyText, TrimToolText;
+            TrimFileText, TrimVideoPlaceholder, TrimError, TrimPreviewText, TrimNowTitle, TrimPercentText, TrimStatusText, TrimEmptyText, TrimToolText;
         Button MaxBtn, DownloadBtn, CancelBtn, UpdateBtn, ChangeFolderBtn, PasteBtn, BatchPasteBtn, BatchClearBtn,
             CompAddBtn, CompClearQueueBtn, CompressBtn, CompCancelBtn, CompClearHistBtn,
             ReencAddBtn, ReencClearQueueBtn, ReencodeBtn, ReencCancelBtn, ReencClearHistBtn,
-            TrimBrowseBtn, TrimBtn, TrimCancelBtn, TrimClearHistBtn;
+            TrimBrowseBtn, TrimPlayBtn, TrimResetBtn, TrimBtn, TrimCancelBtn, TrimClearHistBtn;
         RadioButton NavDownloadTab, NavCompressTab, NavReencodeTab, NavTrimTab, QBest, QEdit, QAudio, SingleTab, BatchTab,
             CompH264, CompH265, CompAv1, CompTarget, StrLight, StrBalanced, StrStrong,
             Target10, Target25, Target50, Target100, ResOrig, Res1080, Res720, Res480,
             FmtMp4, FmtSame, FmtMkv, FmtMov, FmtWebm, FmtAvi,
             ReencRemux, ReencStable, ReencArchival, ReencFmtMp4, ReencFmtMkv, ReencFmtMov, ReencFmtAvi, ReencFmtWebm,
-            TrimModeEdges, TrimModeRange, TrimFastCopy, TrimAccurate, TrimTargetSize,
+            TrimFastCopy, TrimAccurate, TrimTargetSize,
             TrimTarget10, TrimTarget25, TrimTarget50, TrimTarget100, TrimFmtSame, TrimFmtMp4, TrimFmtMkv, TrimFmtMov;
         CheckBox PlaylistChk, CompGpuChk, CompMuteChk, CompSameFolderChk, ReencGpuChk, ReencCfrChk, ReencSameFolderChk, TrimSameFolderChk;
         ProgressBar Bar, CompBar, ReencBar, TrimBar;
-        Border ProgressPanel, FolderBox, CompDropZone, CompProgressPanel, ReencDropZone, ReencProgressPanel, TrimDropZone, TrimProgressPanel;
+        Border ProgressPanel, FolderBox, CompDropZone, CompProgressPanel, ReencDropZone, ReencProgressPanel, TrimDropZone, TrimProgressPanel,
+            TrimLeftDim, TrimRightDim, TrimSelectedBox, TrimPlayhead, TrimLeftHandle, TrimRightHandle;
         ListBox HistoryList, CompFileList, CompHistoryList, ReencFileList, ReencHistoryList, TrimHistoryList;
 
         string YtDlp { get { return Path.Combine(appDir, "yt-dlp.exe"); } }
@@ -312,18 +317,22 @@ namespace YtDownloader
             TrimDropZone = Find<Border>("TrimDropZone");
             TrimFileText = Find<TextBlock>("TrimFileText");
             TrimFileHint = Find<FrameworkElement>("TrimFileHint");
-            TrimInfoText = Find<TextBlock>("TrimInfoText");
             TrimError = Find<TextBlock>("TrimError");
             TrimPreviewText = Find<TextBlock>("TrimPreviewText");
             TrimBrowseBtn = Find<Button>("TrimBrowseBtn");
-            TrimModeEdges = Find<RadioButton>("TrimModeEdges");
-            TrimModeRange = Find<RadioButton>("TrimModeRange");
-            TrimEdgesPanel = Find<FrameworkElement>("TrimEdgesPanel");
-            TrimRangePanel = Find<FrameworkElement>("TrimRangePanel");
-            TrimCutStartBox = Find<TextBox>("TrimCutStartBox");
-            TrimCutEndBox = Find<TextBox>("TrimCutEndBox");
-            TrimFromBox = Find<TextBox>("TrimFromBox");
-            TrimToBox = Find<TextBox>("TrimToBox");
+            TrimVideoClickArea = Find<FrameworkElement>("TrimVideoClickArea");
+            TrimPlayer = Find<MediaElement>("TrimPlayer");
+            TrimVideoPlaceholder = Find<TextBlock>("TrimVideoPlaceholder");
+            TrimTrackGrid = Find<Grid>("TrimTrackGrid");
+            TrimFilmstrip = Find<System.Windows.Controls.Primitives.UniformGrid>("TrimFilmstrip");
+            TrimLeftDim = Find<Border>("TrimLeftDim");
+            TrimRightDim = Find<Border>("TrimRightDim");
+            TrimSelectedBox = Find<Border>("TrimSelectedBox");
+            TrimPlayhead = Find<Border>("TrimPlayhead");
+            TrimLeftHandle = Find<Border>("TrimLeftHandle");
+            TrimRightHandle = Find<Border>("TrimRightHandle");
+            TrimPlayBtn = Find<Button>("TrimPlayBtn");
+            TrimResetBtn = Find<Button>("TrimResetBtn");
             TrimFastCopy = Find<RadioButton>("TrimFastCopy");
             TrimAccurate = Find<RadioButton>("TrimAccurate");
             TrimTargetSize = Find<RadioButton>("TrimTargetSize");
@@ -443,21 +452,53 @@ namespace YtDownloader
             // Trim bindings
             TrimBrowseBtn.Click += delegate { BrowseTrimFile(); };
             TrimDropZone.MouseLeftButtonUp += delegate { if (!Busy) BrowseTrimFile(); };
-            TrimModeEdges.Checked += delegate { UpdateTrimUi(); };
-            TrimModeRange.Checked += delegate { UpdateTrimUi(); };
+            TrimVideoClickArea.MouseLeftButtonUp += delegate { ToggleTrimPlay(); };
+            TrimPlayBtn.Click += delegate { ToggleTrimPlay(); };
+            TrimResetBtn.Click += delegate { ResetTrimHandles(); };
             TrimFastCopy.Checked += delegate { UpdateTrimUi(); };
             TrimAccurate.Checked += delegate { UpdateTrimUi(); };
             TrimTargetSize.Checked += delegate { UpdateTrimUi(); };
-            TrimCutStartBox.TextChanged += delegate { UpdateTrimPreview(); };
-            TrimCutEndBox.TextChanged += delegate { UpdateTrimPreview(); };
-            TrimFromBox.TextChanged += delegate { UpdateTrimPreview(); };
-            TrimToBox.TextChanged += delegate { UpdateTrimPreview(); };
             TrimTargetCustomBox.TextChanged += delegate { TrimError.Visibility = Visibility.Collapsed; };
             TrimBtn.Click += delegate { StartTrim(); };
             TrimCancelBtn.Click += delegate { CancelTrim(); };
             TrimHistoryList.ItemsSource = trimHistory;
             TrimHistoryList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnHistoryButton));
             TrimClearHistBtn.Click += delegate { ClearTrimHistory(); };
+
+            TrimPlayer.MediaOpened += delegate
+            {
+                trimPlayerReady = true;
+                TrimVideoPlaceholder.Visibility = Visibility.Collapsed;
+                TrimPlayBtn.IsEnabled = true;
+                if (trimSourceDurSec <= 0 && TrimPlayer.NaturalDuration.HasTimeSpan)
+                {
+                    trimSourceDurSec = TrimPlayer.NaturalDuration.TimeSpan.TotalSeconds;
+                    trimStartSec = 0;
+                    trimEndSec = trimSourceDurSec;
+                    UpdateTrimHandlesVisual();
+                }
+                TrimPlayer.Position = TimeSpan.FromSeconds(trimStartSec);
+                TrimPlayer.Pause();
+            };
+            TrimPlayer.MediaFailed += delegate
+            {
+                trimPlayerReady = false;
+                TrimPlayBtn.IsEnabled = false;
+                TrimVideoPlaceholder.Text = "Preview unavailable for this codec — drag-trim & export still work";
+                TrimVideoPlaceholder.Visibility = Visibility.Visible;
+            };
+            TrimPlayer.MediaEnded += delegate { PauseTrimPlayer(); SeekTrimPlayer(trimStartSec); };
+
+            TrimLeftHandle.MouseLeftButtonDown += (s, e) => BeginTrimDrag(1, e);
+            TrimRightHandle.MouseLeftButtonDown += (s, e) => BeginTrimDrag(2, e);
+            TrimTrackGrid.MouseLeftButtonDown += (s, e) => BeginTrimDrag(3, e);
+            TrimTrackGrid.MouseMove += OnTrimTrackMouseMove;
+            TrimTrackGrid.MouseLeftButtonUp += EndTrimDrag;
+            TrimTrackGrid.LostMouseCapture += (s, e) => { trimDragMode = 0; };
+            TrimTrackGrid.SizeChanged += delegate { UpdateTrimHandlesVisual(); };
+
+            trimTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            trimTimer.Tick += OnTrimTimerTick;
 
             // Drag & drop: links in Downloader, video files in Compress / Re-encode
             AllowDrop = true;
@@ -1380,6 +1421,7 @@ namespace YtDownloader
             bool comp = NavCompressTab.IsChecked == true;
             bool reenc = NavReencodeTab.IsChecked == true;
             bool trim = NavTrimTab.IsChecked == true;
+            if (!trim) PauseTrimPlayer();
             DownloaderView.Visibility = (!comp && !reenc && !trim) ? Visibility.Visible : Visibility.Collapsed;
             CompressorView.Visibility = comp ? Visibility.Visible : Visibility.Collapsed;
             ReencodeView.Visibility = reenc ? Visibility.Visible : Visibility.Collapsed;
@@ -2588,44 +2630,6 @@ namespace YtDownloader
 
         // ---------------------------------------------------------------- video trimmer
 
-        static bool TryParseTimeSeconds(string input, out double seconds)
-        {
-            seconds = 0;
-            if (string.IsNullOrWhiteSpace(input)) return true;
-            string s = input.Trim();
-            var parts = s.Split(':');
-            if (parts.Length == 1)
-                return double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds) && seconds >= 0;
-            if (parts.Length == 2)
-            {
-                int m;
-                double sec;
-                if (int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out m)
-                    && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out sec)
-                    && m >= 0 && sec >= 0)
-                {
-                    seconds = m * 60.0 + sec;
-                    return true;
-                }
-                return false;
-            }
-            if (parts.Length == 3)
-            {
-                int h, m;
-                double sec;
-                if (int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out h)
-                    && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out m)
-                    && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out sec)
-                    && h >= 0 && m >= 0 && sec >= 0)
-                {
-                    seconds = h * 3600.0 + m * 60.0 + sec;
-                    return true;
-                }
-                return false;
-            }
-            return false;
-        }
-
         static string FormatTime(double sec)
         {
             if (sec < 0) sec = 0;
@@ -2641,97 +2645,176 @@ namespace YtDownloader
 
         void UpdateTrimUi()
         {
-            if (TrimEdgesPanel == null || TrimRangePanel == null || TrimTargetPanel == null) return;
-            bool edges = TrimModeEdges.IsChecked == true;
-            TrimEdgesPanel.Visibility = edges ? Visibility.Visible : Visibility.Collapsed;
-            TrimRangePanel.Visibility = edges ? Visibility.Collapsed : Visibility.Visible;
+            if (TrimTargetPanel == null) return;
             TrimTargetPanel.Visibility = TrimTargetSize.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             TrimError.Visibility = Visibility.Collapsed;
-            UpdateTrimPreview();
         }
 
-        bool TryComputeTrimRange(out double startSec, out double endSec, out string err)
+        void ResetTrimHandles()
         {
-            startSec = 0;
-            endSec = trimSourceDurSec;
-            err = null;
-
-            if (string.IsNullOrEmpty(trimSourcePath) || trimSourceDurSec <= 0)
-            {
-                err = "Choose a video first.";
-                return false;
-            }
-
-            if (TrimModeEdges.IsChecked == true)
-            {
-                double cutStart, cutEnd;
-                if (!TryParseTimeSeconds(TrimCutStartBox.Text, out cutStart))
-                {
-                    err = "Invalid 'Cut from start' time. Use seconds (e.g. 5 or 12.5) or mm:ss (e.g. 1:30).";
-                    return false;
-                }
-                if (!TryParseTimeSeconds(TrimCutEndBox.Text, out cutEnd))
-                {
-                    err = "Invalid 'Cut from end' time. Use seconds (e.g. 5 or 12.5) or mm:ss (e.g. 0:45).";
-                    return false;
-                }
-                startSec = cutStart;
-                endSec = trimSourceDurSec - cutEnd;
-            }
-            else
-            {
-                if (!TryParseTimeSeconds(TrimFromBox.Text, out startSec))
-                {
-                    err = "Invalid 'Start time'. Use seconds (e.g. 5) or mm:ss (e.g. 1:20).";
-                    return false;
-                }
-                string toText = (TrimToBox.Text ?? "").Trim();
-                if (toText.Length == 0 || string.Equals(toText, "end", StringComparison.OrdinalIgnoreCase))
-                {
-                    endSec = trimSourceDurSec;
-                }
-                else if (!TryParseTimeSeconds(toText, out endSec))
-                {
-                    err = "Invalid 'End time'. Use seconds, mm:ss, or 'end'.";
-                    return false;
-                }
-                if (endSec > trimSourceDurSec) endSec = trimSourceDurSec;
-            }
-
-            if (startSec >= trimSourceDurSec)
-            {
-                err = "Start time is past the end of the video (" + FormatTime(trimSourceDurSec) + ").";
-                return false;
-            }
-            if (endSec - startSec <= 0.1)
-            {
-                err = "Nothing left to keep — trim amount is longer than the video.";
-                return false;
-            }
-            return true;
+            if (trimSourceDurSec <= 0) return;
+            PauseTrimPlayer();
+            trimStartSec = 0;
+            trimEndSec = trimSourceDurSec;
+            trimPlayheadSec = 0;
+            SeekTrimPlayer(0);
+            UpdateTrimHandlesVisual();
         }
 
-        void UpdateTrimPreview()
+        void UpdateTrimHandlesVisual()
         {
-            if (TrimPreviewText == null) return;
-            TrimError.Visibility = Visibility.Collapsed;
-            if (string.IsNullOrEmpty(trimSourcePath) || trimSourceDurSec <= 0)
+            if (TrimTrackGrid == null || TrimLeftHandle == null) return;
+            double w = TrimTrackGrid.ActualWidth;
+            double handleW = 16;
+            double usable = w - handleW * 2;
+
+            if (trimSourceDurSec <= 0 || usable <= 10)
             {
-                TrimPreviewText.Text = "";
+                TrimLeftHandle.Margin = new Thickness(0);
+                TrimRightHandle.Margin = new Thickness(Math.Max(handleW, w - handleW), 0, 0, 0);
+                TrimLeftDim.Width = 0;
+                TrimRightDim.Width = 0;
+                TrimSelectedBox.Margin = new Thickness(handleW, 0, 0, 0);
+                TrimSelectedBox.Width = Math.Max(0, usable);
+                TrimPlayhead.Visibility = Visibility.Collapsed;
+                if (string.IsNullOrEmpty(trimSourcePath))
+                    TrimPreviewText.Text = "Drag the yellow handles to trim start & end";
                 return;
             }
-            double s, e;
-            string err;
-            if (TryComputeTrimRange(out s, out e, out err))
+
+            double leftFrac = Math.Max(0, Math.Min(1, trimStartSec / trimSourceDurSec));
+            double rightFrac = Math.Max(0, Math.Min(1, trimEndSec / trimSourceDurSec));
+
+            double leftX = leftFrac * usable;
+            double rightX = handleW + rightFrac * usable;
+
+            TrimLeftHandle.Margin = new Thickness(leftX, 0, 0, 0);
+            TrimRightHandle.Margin = new Thickness(rightX, 0, 0, 0);
+
+            TrimLeftDim.Width = Math.Max(0, leftX);
+            TrimRightDim.Width = Math.Max(0, w - (rightX + handleW));
+
+            TrimSelectedBox.Margin = new Thickness(leftX + handleW, 0, 0, 0);
+            TrimSelectedBox.Width = Math.Max(0, rightX - (leftX + handleW));
+
+            double playFrac = Math.Max(0, Math.Min(1, trimPlayheadSec / trimSourceDurSec));
+            double playX = handleW + playFrac * usable;
+            TrimPlayhead.Margin = new Thickness(playX, 2, 0, 2);
+            TrimPlayhead.Visibility = Visibility.Visible;
+
+            double kept = Math.Max(0, trimEndSec - trimStartSec);
+            TrimPreviewText.Text = "Start: " + FormatTime(trimStartSec) + "    ·    End: " + FormatTime(trimEndSec) + "    ·    Kept: " + FormatTime(kept);
+        }
+
+        void BeginTrimDrag(int mode, MouseButtonEventArgs e)
+        {
+            if (Busy || trimSourceDurSec <= 0) return;
+            trimDragMode = mode;
+            PauseTrimPlayer();
+            TrimTrackGrid.CaptureMouse();
+            ApplyTrimDragPoint(e.GetPosition(TrimTrackGrid).X);
+            e.Handled = true;
+        }
+
+        void OnTrimTrackMouseMove(object sender, MouseEventArgs e)
+        {
+            if (trimDragMode == 0 || trimSourceDurSec <= 0) return;
+            ApplyTrimDragPoint(e.GetPosition(TrimTrackGrid).X);
+        }
+
+        void EndTrimDrag(object sender, MouseButtonEventArgs e)
+        {
+            if (trimDragMode == 0) return;
+            trimDragMode = 0;
+            if (TrimTrackGrid.IsMouseCaptured) TrimTrackGrid.ReleaseMouseCapture();
+        }
+
+        void ApplyTrimDragPoint(double x)
+        {
+            double w = TrimTrackGrid.ActualWidth;
+            double handleW = 16;
+            double usable = w - handleW * 2;
+            if (usable <= 10 || trimSourceDurSec <= 0) return;
+
+            double minGap = Math.Min(0.25, trimSourceDurSec * 0.05);
+
+            if (trimDragMode == 1)
             {
-                TrimPreviewText.Foreground = (Brush)root.FindResource("Accent");
-                TrimPreviewText.Text = "Keeping " + FormatTime(s) + " → " + FormatTime(e) + "  (" + FormatTime(e - s) + " total)";
+                double frac = Math.Max(0, Math.Min(1, x / usable));
+                trimStartSec = Math.Min(frac * trimSourceDurSec, trimEndSec - minGap);
+                trimStartSec = Math.Max(0, trimStartSec);
+                trimPlayheadSec = trimStartSec;
+                SeekTrimPlayer(trimStartSec);
+            }
+            else if (trimDragMode == 2)
+            {
+                double frac = Math.Max(0, Math.Min(1, (x - handleW) / usable));
+                trimEndSec = Math.Max(frac * trimSourceDurSec, trimStartSec + minGap);
+                trimEndSec = Math.Min(trimSourceDurSec, trimEndSec);
+                trimPlayheadSec = trimEndSec;
+                SeekTrimPlayer(trimEndSec);
+            }
+            else if (trimDragMode == 3)
+            {
+                double frac = Math.Max(0, Math.Min(1, (x - handleW) / usable));
+                trimPlayheadSec = frac * trimSourceDurSec;
+                SeekTrimPlayer(trimPlayheadSec);
+            }
+            UpdateTrimHandlesVisual();
+        }
+
+        void SeekTrimPlayer(double sec)
+        {
+            if (!trimPlayerReady) return;
+            try { TrimPlayer.Position = TimeSpan.FromSeconds(Math.Max(0, sec)); }
+            catch { }
+        }
+
+        void ToggleTrimPlay()
+        {
+            if (!trimPlayerReady || trimSourceDurSec <= 0) return;
+            if (trimPlaying)
+            {
+                PauseTrimPlayer();
             }
             else
             {
-                TrimPreviewText.Foreground = (Brush)root.FindResource("Danger");
-                TrimPreviewText.Text = err;
+                if (trimPlayheadSec < trimStartSec || trimPlayheadSec >= trimEndSec - 0.05)
+                {
+                    trimPlayheadSec = trimStartSec;
+                    SeekTrimPlayer(trimStartSec);
+                }
+                trimPlaying = true;
+                TrimPlayBtn.Content = "❚❚ Pause";
+                TrimPlayer.Play();
+                trimTimer.Start();
             }
+        }
+
+        void PauseTrimPlayer()
+        {
+            trimPlaying = false;
+            if (trimTimer != null) trimTimer.Stop();
+            if (TrimPlayBtn != null) TrimPlayBtn.Content = "▶ Play";
+            if (trimPlayerReady)
+            {
+                try { TrimPlayer.Pause(); }
+                catch { }
+            }
+        }
+
+        void OnTrimTimerTick(object sender, EventArgs e)
+        {
+            if (!trimPlaying || !trimPlayerReady) return;
+            double pos = TrimPlayer.Position.TotalSeconds;
+            trimPlayheadSec = pos;
+            if (pos >= trimEndSec)
+            {
+                PauseTrimPlayer();
+                trimPlayheadSec = trimStartSec;
+                SeekTrimPlayer(trimStartSec);
+            }
+            UpdateTrimHandlesVisual();
         }
 
         void BrowseTrimFile()
@@ -2750,18 +2833,33 @@ namespace YtDownloader
         void LoadTrimFile(string path)
         {
             if (!File.Exists(path)) return;
+            PauseTrimPlayer();
+            trimPlayerReady = false;
             trimSourcePath = path;
             trimSourceDurSec = 0;
+            trimStartSec = 0;
+            trimEndSec = 0;
+            trimPlayheadSec = 0;
             trimSourceBytes = 0;
             try { trimSourceBytes = new FileInfo(path).Length; }
             catch { }
 
             TrimFileText.Text = Path.GetFileName(path);
             TrimFileHint.Visibility = Visibility.Collapsed;
-            TrimInfoText.Visibility = Visibility.Visible;
-            TrimInfoText.Text = "Reading video duration...";
-            TrimPreviewText.Text = "";
             TrimError.Visibility = Visibility.Collapsed;
+            TrimPlayBtn.IsEnabled = false;
+            TrimFilmstrip.Children.Clear();
+            TrimVideoPlaceholder.Text = "Loading preview...";
+            TrimVideoPlaceholder.Visibility = Visibility.Visible;
+            TrimPreviewText.Text = "Reading video...";
+
+            try
+            {
+                TrimPlayer.Source = new Uri(path);
+                TrimPlayer.Play();
+                TrimPlayer.Pause();
+            }
+            catch { }
 
             string ffmpeg = FindFfmpeg();
             string ffprobe = FindFfprobe();
@@ -2771,15 +2869,75 @@ namespace YtDownloader
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (!string.Equals(trimSourcePath, path, StringComparison.OrdinalIgnoreCase)) return;
-                    trimSourceDurSec = dur;
                     if (dur > 0)
                     {
-                        TrimInfoText.Text = "Duration: " + FormatTime(dur) + "    ·    Size: " + CompFileItem.FormatBytes(trimSourceBytes);
-                        UpdateTrimPreview();
+                        trimSourceDurSec = dur;
+                        trimStartSec = 0;
+                        trimEndSec = dur;
+                        UpdateTrimHandlesVisual();
+                        GenerateTrimFilmstrip(ffmpeg, path, dur);
                     }
                     else
                     {
-                        TrimInfoText.Text = "Couldn't read duration (is FFmpeg/FFprobe installed?)";
+                        TrimPreviewText.Text = "Couldn't read duration (is FFmpeg/FFprobe installed?)";
+                    }
+                }));
+            }) { IsBackground = true }.Start();
+        }
+
+        void GenerateTrimFilmstrip(string ffmpeg, string videoPath, double dur)
+        {
+            if (ffmpeg == null || dur <= 0) return;
+            new Thread(() =>
+            {
+                string tempDir = Path.Combine(Path.GetTempPath(), "ytdl_thumbs_" + Guid.NewGuid().ToString("N"));
+                var bitmaps = new List<System.Windows.Media.Imaging.BitmapImage>();
+                try
+                {
+                    Directory.CreateDirectory(tempDir);
+                    double fps = 8.0 / dur;
+                    string fpsStr = fps.ToString("0.######", CultureInfo.InvariantCulture);
+                    string outPattern = Path.Combine(tempDir, "t_%d.jpg");
+                    var psi = new ProcessStartInfo(ffmpeg, "-y -hide_banner -loglevel error -i " + Q(videoPath)
+                        + " -vf " + Q("fps=" + fpsStr + ",scale=-1:48") + " -frames:v 8 " + Q(outPattern))
+                    {
+                        UseShellExecute = false, CreateNoWindow = true
+                    };
+                    using (var p = Process.Start(psi))
+                        p.WaitForExit(15000);
+
+                    for (int i = 1; i <= 8; i++)
+                    {
+                        string f = Path.Combine(tempDir, "t_" + i + ".jpg");
+                        if (!File.Exists(f)) continue;
+                        var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                        bmp.UriSource = new Uri(f);
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        bitmaps.Add(bmp);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); }
+                    catch { }
+                }
+
+                if (bitmaps.Count == 0) return;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!string.Equals(trimSourcePath, videoPath, StringComparison.OrdinalIgnoreCase)) return;
+                    TrimFilmstrip.Children.Clear();
+                    foreach (var bmp in bitmaps)
+                    {
+                        TrimFilmstrip.Children.Add(new System.Windows.Controls.Image
+                        {
+                            Source = bmp,
+                            Stretch = Stretch.UniformToFill
+                        });
                     }
                 }));
             }) { IsBackground = true }.Start();
@@ -2904,8 +3062,8 @@ namespace YtDownloader
             TrimBtn.Content = busy ? "Trimming..." : "Trim Video";
             TrimCancelBtn.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             TrimBrowseBtn.IsEnabled = !busy;
-            TrimModeEdges.IsEnabled = TrimModeRange.IsEnabled = !busy;
-            TrimCutStartBox.IsEnabled = TrimCutEndBox.IsEnabled = TrimFromBox.IsEnabled = TrimToBox.IsEnabled = !busy;
+            TrimPlayBtn.IsEnabled = !busy && trimPlayerReady;
+            TrimResetBtn.IsEnabled = !busy;
             TrimFastCopy.IsEnabled = TrimAccurate.IsEnabled = TrimTargetSize.IsEnabled = !busy;
             TrimTarget10.IsEnabled = TrimTarget25.IsEnabled = TrimTarget50.IsEnabled = TrimTarget100.IsEnabled = TrimTargetCustomBox.IsEnabled = !busy;
             TrimFmtSame.IsEnabled = TrimFmtMp4.IsEnabled = TrimFmtMkv.IsEnabled = TrimFmtMov.IsEnabled = !busy;
@@ -2917,6 +3075,7 @@ namespace YtDownloader
         {
             if (Busy) return;
             TrimError.Visibility = Visibility.Collapsed;
+            PauseTrimPlayer();
 
             string ffmpeg = FindFfmpeg();
             if (ffmpeg == null)
@@ -2925,11 +3084,15 @@ namespace YtDownloader
                 return;
             }
 
-            double startSec, endSec;
-            string err;
-            if (!TryComputeTrimRange(out startSec, out endSec, out err))
+            if (string.IsNullOrEmpty(trimSourcePath) || trimSourceDurSec <= 0)
             {
-                TrimError.Text = err;
+                TrimError.Text = "Choose a video first.";
+                TrimError.Visibility = Visibility.Visible;
+                return;
+            }
+            if (trimEndSec - trimStartSec <= 0.1)
+            {
+                TrimError.Text = "Nothing left to keep — move the yellow handles further apart.";
                 TrimError.Visibility = Visibility.Visible;
                 return;
             }
@@ -2945,8 +3108,7 @@ namespace YtDownloader
             try { trimCurrentOut = GetUniqueTrimPath(trimSourcePath); }
             catch (Exception ex) { ShowError("Can't create output path.", ex.Message); return; }
 
-            trimStartSec = startSec;
-            trimKeepDurSec = endSec - startSec;
+            trimKeepDurSec = trimEndSec - trimStartSec;
             trimPass = 1;
             trimTotalPasses = TrimTargetSize.IsChecked == true ? 2 : 1;
             trimTriedFast = TrimFastCopy.IsChecked == true;
