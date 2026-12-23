@@ -353,6 +353,7 @@
           <RadioButton x:Name="NavDownloadTab" GroupName="appview" Style="{StaticResource Tab}" Content="Download" IsChecked="True"/>
           <RadioButton x:Name="NavCompressTab" GroupName="appview" Style="{StaticResource Tab}" Content="Compress Video" Margin="2,0,0,0"/>
           <RadioButton x:Name="NavReencodeTab" GroupName="appview" Style="{StaticResource Tab}" Content="Re-encode" Margin="2,0,0,0"/>
+          <RadioButton x:Name="NavTrimTab" GroupName="appview" Style="{StaticResource Tab}" Content="Trim" Margin="2,0,0,0"/>
         </StackPanel>
       </Border>
     </StackPanel>
@@ -860,6 +861,197 @@
     <!-- Footer -->
     <Grid Grid.Row="5" Margin="0,10,0,0">
       <TextBlock x:Name="ReencToolText" Foreground="{StaticResource Faint}" FontSize="11.5" VerticalAlignment="Center"/>
+    </Grid>
+  </Grid>
+
+  <!-- Trim View -->
+  <Grid x:Name="TrimView" Grid.Row="1" Margin="26,10,26,16" Visibility="Collapsed">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*" MinHeight="100"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- Video File Picker -->
+    <StackPanel Grid.Row="0">
+      <Grid>
+        <TextBlock Text="VIDEO TO TRIM" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+        <Button x:Name="TrimBrowseBtn" HorizontalAlignment="Right" Style="{StaticResource BaseButton}"
+                Content="Choose video..." Padding="14,5" FontSize="12" Margin="0,-6,0,-2"/>
+      </Grid>
+      <Border x:Name="TrimDropZone" Margin="0,8,0,0" Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}"
+              BorderThickness="1" CornerRadius="8" Height="46" Padding="14,0" Cursor="Hand"
+              ToolTip="Click to choose a video, or drag and drop one here">
+        <Grid>
+          <TextBlock x:Name="TrimFileText" Foreground="{StaticResource Text}" FontSize="13.5"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TrimFileHint" Text="Drop a video file here, or click &quot;Choose video...&quot; (any format)"
+                     Foreground="{StaticResource Faint}" FontSize="13.5" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        </Grid>
+      </Border>
+      <TextBlock x:Name="TrimInfoText" Foreground="{StaticResource Muted}" FontSize="12" Margin="2,6,0,0" Visibility="Collapsed"/>
+      <TextBlock x:Name="TrimError" Foreground="{StaticResource Danger}" FontSize="12" Margin="2,6,0,0" Visibility="Collapsed"/>
+    </StackPanel>
+
+    <!-- Trim Range -->
+    <StackPanel Grid.Row="1" Margin="0,16,0,0">
+      <Grid>
+        <TextBlock Text="TRIM AMOUNT" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+        <Border HorizontalAlignment="Right" Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}"
+                BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,-6,0,-2">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="TrimModeEdges" GroupName="trimmode" Style="{StaticResource Tab}" Content="Cut from start / end" IsChecked="True"/>
+            <RadioButton x:Name="TrimModeRange" GroupName="trimmode" Style="{StaticResource Tab}" Content="Keep time range" Margin="2,0,0,0"/>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- Cut from start / end -->
+      <Grid x:Name="TrimEdgesPanel" Margin="0,10,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="16"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0">
+          <TextBlock Text="Cut from start (sec or mm:ss)" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,5"/>
+          <TextBox x:Name="TrimCutStartBox" Style="{StaticResource Input}" Height="40" Text="0"
+                   ToolTip="Seconds (e.g. 5 or 12.5) or mm:ss (e.g. 1:30) to remove from the beginning"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2">
+          <TextBlock Text="Cut from end (sec or mm:ss)" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,5"/>
+          <TextBox x:Name="TrimCutEndBox" Style="{StaticResource Input}" Height="40" Text="0"
+                   ToolTip="Seconds (e.g. 5 or 12.5) or mm:ss (e.g. 0:45) to remove from the end"/>
+        </StackPanel>
+      </Grid>
+
+      <!-- Keep time range -->
+      <Grid x:Name="TrimRangePanel" Margin="0,10,0,0" Visibility="Collapsed">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="16"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0">
+          <TextBlock Text="Start time (e.g. 0:05 or 1:20)" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,5"/>
+          <TextBox x:Name="TrimFromBox" Style="{StaticResource Input}" Height="40" Text="0:00"
+                   ToolTip="Where to start keeping the video (seconds, mm:ss, or hh:mm:ss)"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2">
+          <TextBlock Text="End time (or leave &quot;end&quot;)" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,5"/>
+          <TextBox x:Name="TrimToBox" Style="{StaticResource Input}" Height="40" Text="end"
+                   ToolTip="Where to stop (seconds, mm:ss, hh:mm:ss, or 'end' for the end of the video)"/>
+        </StackPanel>
+      </Grid>
+
+      <TextBlock x:Name="TrimPreviewText" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" Margin="2,8,0,0"/>
+    </StackPanel>
+
+    <!-- Trim Output Mode + Optional Target Size -->
+    <StackPanel Grid.Row="2" Margin="0,16,0,0">
+      <TextBlock Text="OUTPUT &amp; COMPRESSION" Style="{StaticResource Label}"/>
+      <UniformGrid Columns="3" Margin="0,8,0,0">
+        <RadioButton x:Name="TrimFastCopy" GroupName="trimout" Style="{StaticResource Choice}" Margin="0,0,5,0" IsChecked="True">
+          <StackPanel>
+            <TextBlock Text="Fast Trim (Lossless)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource Text}"/>
+            <TextBlock Text="Instant cut with zero quality loss (auto-encodes if needed)" Foreground="{StaticResource Muted}"
+                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="TrimAccurate" GroupName="trimout" Style="{StaticResource Choice}" Margin="3,0,3,0">
+          <StackPanel>
+            <TextBlock Text="Accurate Trim (H.264)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource Text}"/>
+            <TextBlock Text="Frame-exact cut, near-lossless MP4 that plays anywhere" Foreground="{StaticResource Muted}"
+                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="TrimTargetSize" GroupName="trimout" Style="{StaticResource Choice}" Margin="5,0,0,0">
+          <StackPanel>
+            <TextBlock Text="Trim + Target Size" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource Text}"/>
+            <TextBlock Text="Trim AND compress clip to fit an exact MB limit" Foreground="{StaticResource Muted}"
+                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </RadioButton>
+      </UniformGrid>
+
+      <!-- Target MB Bar (when Trim + Target Size is selected) -->
+      <StackPanel x:Name="TrimTargetPanel" Orientation="Horizontal" Margin="0,12,0,0" Visibility="Collapsed">
+        <TextBlock Text="TARGET SIZE" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <Border Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="3">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="TrimTarget10" GroupName="trimtargetmb" Style="{StaticResource Tab}" Content="10 MB"/>
+            <RadioButton x:Name="TrimTarget25" GroupName="trimtargetmb" Style="{StaticResource Tab}" Content="25 MB" IsChecked="True" Margin="2,0,0,0"/>
+            <RadioButton x:Name="TrimTarget50" GroupName="trimtargetmb" Style="{StaticResource Tab}" Content="50 MB" Margin="2,0,0,0"/>
+            <RadioButton x:Name="TrimTarget100" GroupName="trimtargetmb" Style="{StaticResource Tab}" Content="100 MB" Margin="2,0,0,0"/>
+          </StackPanel>
+        </Border>
+        <TextBox x:Name="TrimTargetCustomBox" Style="{StaticResource Input}" Width="58" Height="32" Margin="8,0,0,0"
+                 FontSize="12.5" ToolTip="Or type any custom target size in MB"/>
+        <TextBlock Text="MB" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="5,0,0,0"/>
+      </StackPanel>
+
+      <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+        <TextBlock Text="FORMAT" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <Border Background="{StaticResource Surface2}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,18,0">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="TrimFmtSame" GroupName="trimfmt" Style="{StaticResource Tab}" Content="Same" IsChecked="True" ToolTip="Keep original file extension"/>
+            <RadioButton x:Name="TrimFmtMp4" GroupName="trimfmt" Style="{StaticResource Tab}" Content="MP4" Margin="2,0,0,0"/>
+            <RadioButton x:Name="TrimFmtMkv" GroupName="trimfmt" Style="{StaticResource Tab}" Content="MKV" Margin="2,0,0,0"/>
+            <RadioButton x:Name="TrimFmtMov" GroupName="trimfmt" Style="{StaticResource Tab}" Content="MOV" Margin="2,0,0,0"/>
+          </StackPanel>
+        </Border>
+        <CheckBox x:Name="TrimSameFolderChk" Style="{StaticResource Check}" Content="Save next to original file" IsChecked="True"/>
+      </StackPanel>
+    </StackPanel>
+
+    <!-- Trim Button + Progress -->
+    <StackPanel Grid.Row="3" Margin="0,16,0,0">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Button x:Name="TrimBtn" Style="{StaticResource PrimaryButton}" Content="Trim Video" Height="48"/>
+        <Button x:Name="TrimCancelBtn" Grid.Column="1" Style="{StaticResource BaseButton}" Content="Cancel" Width="104" Height="48"
+                Margin="8,0,0,0" Visibility="Collapsed"/>
+      </Grid>
+      <Border x:Name="TrimProgressPanel" Margin="0,12,0,0" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}"
+              BorderThickness="1" CornerRadius="10" Padding="16,14" Visibility="Collapsed">
+        <StackPanel>
+          <Grid>
+            <TextBlock x:Name="TrimNowTitle" Foreground="{StaticResource Text}" FontWeight="SemiBold" FontSize="13.5"
+                       TextTrimming="CharacterEllipsis" Margin="0,0,64,0"/>
+            <TextBlock x:Name="TrimPercentText" HorizontalAlignment="Right" Foreground="{StaticResource Text}" FontSize="13.5" FontWeight="SemiBold"/>
+          </Grid>
+          <ProgressBar x:Name="TrimBar" Style="{StaticResource Bar}" Foreground="{StaticResource Accent}" Margin="0,10,0,9" Maximum="100"/>
+          <TextBlock x:Name="TrimStatusText" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Recent Trims -->
+    <Grid Grid.Row="4" Margin="0,18,0,0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+      <Grid>
+        <TextBlock Text="RECENT TRIMS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+        <Button x:Name="TrimClearHistBtn" HorizontalAlignment="Right" Style="{StaticResource LinkButton}" Content="Clear list" Margin="0,-4,-8,-4"/>
+      </Grid>
+      <ListBox x:Name="TrimHistoryList" Grid.Row="1" Margin="0,10,0,0" Background="Transparent" BorderThickness="0" Padding="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+               ItemContainerStyle="{StaticResource Row}" ItemTemplate="{StaticResource HistoryTemplate}"/>
+      <TextBlock x:Name="TrimEmptyText" Grid.Row="1" Text="Trimmed videos will show up here." Foreground="{StaticResource Faint}"
+                 FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Grid>
+
+    <!-- Footer -->
+    <Grid Grid.Row="5" Margin="0,10,0,0">
+      <TextBlock x:Name="TrimToolText" Foreground="{StaticResource Faint}" FontSize="11.5" VerticalAlignment="Center"/>
     </Grid>
   </Grid>
 </Grid>

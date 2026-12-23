@@ -18,6 +18,10 @@ A clean, simple Windows app for downloading YouTube videos, built on top of [yt-
   - **Stable MP4 (H.264, CRF 16)**: near-lossless re-encode with optional constant frame rate (`-vsync cfr`) to fix playback and editing A/V sync issues
   - **Archival (H.265, CRF 18)**: near-lossless HEVC for long-term storage
   - Convert to **MP4**, **MKV**, **MOV**, **AVI**, or **WEBM**
+- **Trim**: a dedicated **Trim** tab for cutting any video without opening a video editor:
+  - **Cut from start / end** (by seconds or `mm:ss`) or **Keep time range** (`From` → `To`), with a live preview of the kept duration
+  - **Fast Trim (Lossless)** (`-c copy`), **Accurate Trim (H.264)** (frame-exact), or **Trim + Target Size** (2-pass compression to hit an exact MB limit on the trimmed clip)
+  - Supports any FFmpeg-readable format (`.mp4`, `.mkv`, `.mov`, `.avi`, `.webm`, `.wmv`, `.flv`, `.ts`, `.mpg`, `.gif`, etc.)
 - Pick any save folder, and reopen past downloads from the recent downloads list
 - Progress bar with speed and time left, plus a one-click yt-dlp update
 
